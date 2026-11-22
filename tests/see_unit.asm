@@ -235,8 +235,10 @@ TEST_SIZE equ 72
 section .bss
 
 global board, side
+global bb_occ
 board:      resb 64
 side:       resb 1
+bb_occ:     resq 1
 numbuf:     resb 16
 fail_count: resd 1
 
@@ -314,6 +316,19 @@ _start:
     jnz .copy
     mov al, [r13 + 64]
     mov [side], al
+
+    ; bb_occ stub: occupancy z boardu (see ho cita namiesto vlastnej slucky)
+    xor rax, rax
+    xor ecx, ecx
+.occ:
+    cmp byte [board + rcx], 0
+    je .occ_next
+    bts rax, rcx
+.occ_next:
+    inc ecx
+    cmp ecx, 64
+    jl .occ
+    mov [bb_occ], rax
 
     ; vypis "test N"
     lea rsi, [msg_t]

@@ -28,6 +28,7 @@ see_values:
 section .text
 
 extern board, side
+extern bb_occ
 extern promo_pieces
 
 ; ============================================================
@@ -65,31 +66,29 @@ see:
     xor eax, 1
     mov r13d, eax           ; r13 = side to move vo vymene (0/1)
 
-    ; skopiruj board na stack
+    ; skopiruj board na stack (8x qword)
     lea rsi, [board]
     lea rdi, [rbp - 104]
-    mov ecx, 64
-.copy_loop:
-    mov al, [rsi]
-    mov [rdi], al
-    inc rsi
-    inc rdi
-    dec ecx
-    jnz .copy_loop
+    mov rax, [rsi]
+    mov [rdi], rax
+    mov rax, [rsi + 8]
+    mov [rdi + 8], rax
+    mov rax, [rsi + 16]
+    mov [rdi + 16], rax
+    mov rax, [rsi + 24]
+    mov [rdi + 24], rax
+    mov rax, [rsi + 32]
+    mov [rdi + 32], rax
+    mov rax, [rsi + 40]
+    mov [rdi + 40], rax
+    mov rax, [rsi + 48]
+    mov [rdi + 48], rax
+    mov rax, [rsi + 56]
+    mov [rdi + 56], rax
     lea r14, [rbp - 104]    ; r14 = base kopie board
 
-    ; occupancy mask pre kopiu boardu (bit sq je 1 ak sq != EMPTY)
-    xor rax, rax
-    xor ecx, ecx
-.occ_loop:
-    movzx edx, byte [r14 + rcx]
-    test edx, edx
-    jz .occ_next
-    bts rax, rcx
-.occ_next:
-    inc ecx
-    cmp ecx, 64
-    jl .occ_loop
+    ; occupancy maska = globalny bb_occ (inkrementalne udrziavany)
+    mov rax, [bb_occ]
     mov [rbp - 240], rax
 
     ; ---- gain[0] = hodnota branej figury ----
