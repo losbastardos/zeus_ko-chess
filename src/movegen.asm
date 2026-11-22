@@ -30,6 +30,7 @@ DEFAULT REL
 section .text
 
 global generate_all_moves
+global qs_gen_mode
 
 extern board, side, castle, enpassant, move_list, move_count
 extern filter_legal_moves
@@ -71,13 +72,20 @@ add_move:
     ret
 
 ; ============================================================
-; bb_mask_own - rax = maska ~own_occ (vyluc vlastne figury)
+; bb_mask_own - rax = maska cielov pre emit_targets
+; Normalne ~own_occ; v qs_gen_mode enemy_occ (captures-only qsearch).
 ; ============================================================
 bb_mask_own:
     movzx eax, byte [side]
     lea rcx, [bb_side]
+    cmp byte [qs_gen_mode], 0
+    jne .enemy
     mov rax, [rcx + rax*8]
     not rax
+    ret
+.enemy:
+    xor eax, 1
+    mov rax, [rcx + rax*8]
     ret
 
 ; ============================================================
@@ -161,12 +169,18 @@ bb_generate_pawns:
     not rax
     and r15, rax                ; normal push1
     mov r9d, 8
+    cmp byte [qs_gen_mode], 0
+    jne .skip_push1_w           ; qs: tichy push sa v qsearch neprehladava
     call bb_emit_pawn_shift
+.skip_push1_w:
     mov r15, rsi
     call bb_emit_promos
     mov r15, rdx
     mov r9d, 16
+    cmp byte [qs_gen_mode], 0
+    jne .skip_push2_w
     call bb_emit_pawn_shift
+.skip_push2_w:
     ; caps L: to = from+7, maska (p<<7)&~FILE_H
     mov r15, rbx
     shl r15, 7
@@ -249,12 +263,18 @@ bb_generate_pawns:
     not rax
     and r15, rax
     mov r9d, -8
+    cmp byte [qs_gen_mode], 0
+    jne .skip_push1_b
     call bb_emit_pawn_shift
+.skip_push1_b:
     mov r15, rsi
     call bb_emit_promos
     mov r15, rdx
     mov r9d, -16
+    cmp byte [qs_gen_mode], 0
+    jne .skip_push2_b
     call bb_emit_pawn_shift
+.skip_push2_b:
     ; caps: to = from-9, maska (p>>9)&~FILE_H
     mov r15, rbx
     shr r15, 9
@@ -654,5 +674,6 @@ is_square_empty:
     ret
 
 section .bss
+qs_gen_mode: resb 1           ; 1 = captures-only generovanie pre qsearch (mimo sachu)
 section .rodata
 

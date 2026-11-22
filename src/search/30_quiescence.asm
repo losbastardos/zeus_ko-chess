@@ -120,10 +120,24 @@ quiescence:
     jmp .qs_exit
 
 .qs_gen:
+    cmp qword [rbp - 40], 0     ; in_check?
+    jne .qs_gen_full
+    ; mimo sachu: captures-only (brania + promocie + EP + rosada), tiche tahy
+    ; sa v qsearch aj tak nikdy neprehladaju — rovnake poradie taktickych tahov
+    mov byte [qs_gen_mode], 1
     call generate_all_moves
+    mov byte [qs_gen_mode], 0
+    jmp .qs_gen_done
+.qs_gen_full:
+    call generate_all_moves     ; v sachu: plna generacia (evasions)
+.qs_gen_done:
     movzx r15, word [move_count]
     test r15, r15
-    jz .qs_no_moves
+    jnz .qs_have_moves
+    cmp qword [rbp - 40], 0
+    jne .qs_no_moves            ; v sachu: mat/pat logika
+    jmp .qs_done                ; captures-only prazdne = stand-pat (ako skip tichych)
+.qs_have_moves:
 
     lea rsi, [move_list]
     lea rdi, [rbp - 544]

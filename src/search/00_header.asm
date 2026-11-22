@@ -233,6 +233,7 @@ extern search_limits, uci_stop_flag
 extern apply_move_search, update_position_state_search
 extern pos_sync_move_delta, pos_sync_move_delta_undo
 extern generate_all_moves, is_in_check, evaluate
+extern qs_gen_mode
 extern filter_legal_moves
 extern promo_pieces, moved_piece, captured_piece
 extern see
