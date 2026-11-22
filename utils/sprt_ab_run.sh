@@ -17,7 +17,11 @@ if [[ ! -x "$CANDIDATE_PATH" ]]; then
     exit 3
 fi
 
-BASELINE_TAG="${BASELINE_TAG:-engine-2026-10-15}"
+BASELINE_TAG="${BASELINE_TAG:-master-baseline}"
+# rolling tag: ak neexistuje, vytvor z merge-base s origin/master (alebo HEAD)
+if [[ "${BASELINE_FROM_TAG:-1}" == "1" ]] && ! git rev-parse -q --verify "refs/tags/$BASELINE_TAG" >/dev/null 2>&1; then
+    git tag -f "$BASELINE_TAG" "$(git merge-base HEAD origin/master 2>/dev/null || git rev-parse HEAD)" >/dev/null
+fi
 BASELINE_BUILD_TARGET="${BASELINE_BUILD_TARGET:-chess-static}"
 BASELINE_FROM_TAG="${BASELINE_FROM_TAG:-1}"
 baseline_worktree=""
