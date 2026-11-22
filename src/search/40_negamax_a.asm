@@ -38,7 +38,8 @@ negamax:
     jmp .neg_exit
 .ply_cap_ok:
 
-    sub rsp, 1616           ; 512B move_list kopia + 1KB ordering klucov + lokaly
+    sub rsp, 2640           ; 512B move_list kopia + 1KB ordering klucov
+                            ; + 1KB live-history indexov + lokaly
                             ; [rbp-72] = singular_move (0=normalny), [rbp-48] = tt_score
 
     mov [rbp - 8], rdi      ; depth
@@ -712,6 +713,88 @@ negamax:
     jmp .key_loop
 .key_done:
 
+    ; --- predpocet live-history indexov (raz; tabulkove hodnoty su live,
+    ; ale index/klasifikacia tahu su pocas selection slucky invariantne) ---
+    ; liveidx[i] = -1            -> ziaden live addend (promo bez brania)
+    ; liveidx[i] = idx           -> history[idx]  (quiet)
+    ; liveidx[i] = 0x80000000|idx -> cap_history[idx] (branie/EP/castle)
+    xor rcx, rcx
+.live_loop:
+    cmp rcx, r15
+    jge .live_done
+    mov dword [rbp - 2632 + rcx*4], -1
+    movzx eax, word [rbp - 584 + rcx*2]
+    mov r9d, eax
+    shr r9d, 12
+    and r9d, 0xF                  ; flags
+    cmp r9, FLAG_ENPASSANT
+    je .live_ep
+    cmp r9, FLAG_PROMO_Q
+    jb .live_flags0
+    cmp r9, FLAG_PROMO_N
+    ja .live_flags6
+    ; promo 1-4: branie?
+    movzx edi, ax
+    shr rdi, 6
+    and edi, 0x3F                 ; to
+    lea rsi, [board]
+    movzx esi, byte [rsi + rdi]
+    test esi, esi
+    jz .live_next                 ; promo bez brania: ziadny addend
+    jmp .live_cap
+.live_flags6:
+    ; castle: obet = board[to] (vlastna veza)
+    movzx edi, ax
+    shr rdi, 6
+    and edi, 0x3F
+    lea rsi, [board]
+    movzx esi, byte [rsi + rdi]
+    jmp .live_cap
+.live_flags0:
+    movzx edi, ax
+    shr rdi, 6
+    and edi, 0x3F
+    lea rsi, [board]
+    movzx esi, byte [rsi + rdi]
+    test esi, esi
+    jnz .live_cap
+    ; quiet: history[side*4096 + from*64 + to]
+    movzx edi, byte [side]
+    shl edi, 12
+    mov r9d, eax
+    and r9d, 0x3F
+    shl r9d, 6
+    add edi, r9d
+    mov r9d, eax
+    shr r9d, 6
+    and r9d, 0x3F
+    add edi, r9d
+    mov [rbp - 2632 + rcx*4], edi
+    jmp .live_next
+.live_ep:
+    xor esi, esi                  ; EP: obet = PESIAK -> index 0
+.live_cap:
+    ; esi = obet index 0..5; idx = (figura-1)*384 + to*6 + obet
+    movzx edi, ax
+    and edi, 0x3F                 ; from
+    lea r9, [board]
+    movzx edi, byte [r9 + rdi]
+    and edi, PIECE_MASK
+    dec edi
+    imul edi, edi, 384
+    mov r9d, eax
+    shr r9d, 6
+    and r9d, 0x3F                 ; to
+    imul r9d, r9d, 6
+    add edi, r9d
+    add edi, esi
+    or edi, 0x80000000
+    mov [rbp - 2632 + rcx*4], edi
+.live_next:
+    inc rcx
+    jmp .live_loop
+.live_done:
+
     mov rbx, -INF           ; best
     xor r13d, r13d          ; best move
     xor rcx, rcx            ; index
@@ -793,88 +876,22 @@ negamax:
 .sel_loop:
     cmp r8, r15
     jge .sel_done
-    movzx eax, word [rbp - 584 + r8*2]
     mov edx, [rbp - 1608 + r8*4]
-    ; live tabulky (history/cap_history): deti/grandeti ich pocas slucky
-    ; aktualizuju, zamrznute kluce ich preto neobsahuju:
-    ;   quiet (flags==0, prazdny ciel)  -> live history[side][from][to]
-    ;   ostatne brania (vc. EP/castle/promo brania) -> live cap_history
-    ;   promo bez brania, zle brania (kluc < 0) -> len zamrznuty kluc
     test edx, edx
-    js .sel_cmp
-    mov r9, rax
-    shr r9, 12
-    and r9, 0xF                  ; flags
-    cmp r9, FLAG_ENPASSANT
-    je .sel_caplive_ep
-    cmp r9, FLAG_PROMO_Q
-    jb .sel_flags0               ; flags == 0
-    cmp r9, FLAG_PROMO_N
-    jbe .sel_promo               ; promo 1-4
-    jmp .sel_caplive_to          ; castle (6): obet = board[to]
-.sel_flags0:
-    movzx edi, ax
-    shr rdi, 6
-    and edi, 0x3F                ; to
-    lea rsi, [board]
-    movzx esi, byte [rsi + rdi]
-    test esi, esi
-    jnz .sel_caplive_v           ; branie
-    ; ---- quiet: live history[side][from][to] ----
-    movzx edi, byte [side]
-    shl edi, 12
-    mov r9d, eax
-    and r9d, 0x3F
-    shl r9d, 6
-    add edi, r9d
-    mov r9d, eax
-    shr r9d, 6
-    and r9d, 0x3F
-    add edi, r9d
-    lea rsi, [history]
-    add edx, dword [rsi + rdi*4]
+    js .sel_cmp                  ; zly branie (kluc < 0): bez live addend
+    mov esi, [rbp - 2632 + r8*4]
+    cmp esi, -1
+    je .sel_cmp                  ; ziaden live addend
+    mov edi, esi
+    and esi, 0x7FFFFFFF
+    test edi, edi
+    js .sel_caplive_load
+    lea rdi, [history]
+    add edx, dword [rdi + rsi*4]
     jmp .sel_cmp
-.sel_promo:
-    movzx edi, ax
-    shr rdi, 6
-    and edi, 0x3F                ; to
-    lea rsi, [board]
-    movzx esi, byte [rsi + rdi]
-    test esi, esi
-    jz .sel_cmp                  ; promo bez brania: bez live tabuliek
-.sel_caplive_v:
-    mov r9d, esi
-    and r9d, PIECE_MASK
-    dec r9d                      ; obet 0..5
-    jmp .sel_caplive
-.sel_caplive_ep:
-    xor r9d, r9d                 ; EP: obet = PESIAK -> index 0
-    jmp .sel_caplive
-.sel_caplive_to:
-    movzx edi, ax
-    shr rdi, 6
-    and edi, 0x3F                ; to
-    lea rsi, [board]
-    movzx r9d, byte [rsi + rdi]
-    and r9d, PIECE_MASK
-    dec r9d
-.sel_caplive:
-    ; index = (figura-1)*384 + to*6 + obet; figura = board[from]
-    movzx edi, ax
-    and edi, 0x3F                ; from
-    lea rsi, [board]
-    movzx edi, byte [rsi + rdi]
-    and edi, PIECE_MASK
-    dec edi                      ; figura 0..5
-    imul edi, edi, 384
-    mov esi, eax
-    shr esi, 6
-    and esi, 0x3F                ; to
-    imul esi, esi, 6
-    add edi, esi
-    add edi, r9d
-    lea rsi, [cap_history]
-    add edx, dword [rsi + rdi*4]
+.sel_caplive_load:
+    lea rdi, [cap_history]
+    add edx, dword [rdi + rsi*4]
 .sel_cmp:
     cmp edx, r11d
     jle .sel_next
@@ -895,6 +912,10 @@ negamax:
     mov esi, [rbp - 1608 + r10*4]
     mov [rbp - 1608 + rcx*4], esi
     mov [rbp - 1608 + r10*4], edx
+    mov edx, [rbp - 2632 + rcx*4]
+    mov esi, [rbp - 2632 + r10*4]
+    mov [rbp - 2632 + rcx*4], esi
+    mov [rbp - 2632 + r10*4], edx
 
 .sel_picked:
 

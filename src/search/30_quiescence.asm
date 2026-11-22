@@ -25,7 +25,7 @@ quiescence:
     mov rax, [search_ply]
     mov qword [pv_len + rax*8], 0
 
-    sub rsp, 544            ; 512B move copy + 32B locals
+    sub rsp, 1600           ; 512B move copy + 1024B score cache + 32B locals (qv: score[] 256*4)
 
     mov [rbp - 8], rdi      ; q-depth
     mov [rbp - 16], rsi     ; alpha
@@ -136,65 +136,32 @@ quiescence:
     dec rcx
     jnz .qs_copy_loop
 
-    ; fail-soft qsearch: best inicializuj realnym kandidatom, nie alpha boundom
-    mov rax, [rbp - 40]        ; in_check flag
-    test rax, rax
-    jnz .qs_best_init_check
-    mov ebx, dword [rbp - 32]  ; stand-pat ako aktualny best (ak nie sme v sachu)
-    jmp .qs_best_init_done
-.qs_best_init_check:
-    mov ebx, -INF              ; v sachu stand-pat neexistuje
-.qs_best_init_done:
+    ; --- predpocet ordering skore (raz, nie O(n^2) v kazdej iteracii) ---
+    ; score[i] = MVV-LVA + promo/EP bonus + cap_history; identicka hodnota
+    ; a poradie ako povodny vnutorny vypocet (bit-exakt ordering)
     xor rcx, rcx
-
-.qs_move_loop:
-    cmp rcx, r15
-    jge .qs_done
-
-    ; --- STOP CHECK medzi tahmi (UCI stop / smp stop / hard limit) ---
-    ; navrat 0 (ako existujuci abort na vstupe uzla), bez TT store
-    call check_time
-    test eax, eax
-    jz .qs_stop_check_done
-    mov byte [uci_stop_flag], 1
-    xor eax, eax
-    jmp .qs_exit
-.qs_stop_check_done:
-
-    ; --- selection ordering: brania (MVV-LVA + cap_history) dopredu ---
-    ; (drive sa qsearch prehraval v poradi generovania)
-    mov r10, rcx            ; best index
-    mov r11d, -1            ; best score
-    mov r8, rcx             ; scan index
     lea rsi, [board]
-
-.qs_sel_loop:
-    cmp r8, r15
-    jge .qs_sel_done
-
-    movzx eax, word [rbp - 544 + r8*2]
+.qs_score_loop:
+    cmp rcx, r15
+    jge .qs_score_done
+    movzx eax, word [rbp - 544 + rcx*2]
     xor edx, edx
-
     mov r9d, eax
     shr r9d, 12
     and r9d, 0xF
-
     cmp r9, FLAG_ENPASSANT
-    je .qs_sel_ep
-
+    je .qs_score_ep
     lea edi, [r9d - FLAG_PROMO_Q]
     cmp edi, FLAG_PROMO_N - FLAG_PROMO_Q
-    ja .qs_sel_cap_test
+    ja .qs_score_cap_test
     add edx, 80000          ; promocia
-.qs_sel_cap_test:
+.qs_score_cap_test:
     movzx edi, ax
     shr rdi, 6
     and edi, 0x3F           ; to
     bt qword [bb_occ], rdi
-    jnc .qs_sel_cmp         ; tichy tah: skore 0
+    jnc .qs_score_store     ; tichy tah: skore 0
     movzx edi, byte [rsi + rdi]
-    ; MVV-LVA: 200000 + 10*obet - utocnik (zaklad bezpecne nad max.
-    ; quiet skore 50k+45k+40k, tiche tahy sa nikdy nemiesaju pred brania)
     and edi, PIECE_MASK
     lea r9, [q_capture_value]
     mov edi, dword [r9 + rdi*4]
@@ -227,9 +194,8 @@ quiescence:
     add edi, r9d
     lea r9, [cap_history]
     add edx, dword [r9 + rdi*4]
-    jmp .qs_sel_cmp
-
-.qs_sel_ep:
+    jmp .qs_score_store
+.qs_score_ep:
     add edx, 200900         ; pesiak (EP) berie pesiaka
     mov r9d, eax
     shr r9d, 6
@@ -237,13 +203,51 @@ quiescence:
     imul r9d, r9d, 6        ; (PAWN-1)*384 + to*6 + (PAWN-1)
     lea rdi, [cap_history]
     add edx, dword [rdi + r9*4]
+.qs_score_store:
+    mov [rbp - 1568 + rcx*4], edx
+    inc rcx
+    jmp .qs_score_loop
+.qs_score_done:
 
-.qs_sel_cmp:
+    ; fail-soft qsearch: best inicializuj realnym kandidatom, nie alpha boundom
+    mov rax, [rbp - 40]        ; in_check flag
+    test rax, rax
+    jnz .qs_best_init_check
+    mov ebx, dword [rbp - 32]  ; stand-pat ako aktualny best (ak nie sme v sachu)
+    jmp .qs_best_init_done
+.qs_best_init_check:
+    mov ebx, -INF              ; v sachu stand-pat neexistuje
+.qs_best_init_done:
+    xor rcx, rcx
+
+.qs_move_loop:
+    cmp rcx, r15
+    jge .qs_done
+
+    ; --- STOP CHECK medzi tahmi (UCI stop / smp stop / hard limit) ---
+    ; navrat 0 (ako existujuci abort na vstupe uzla), bez TT store
+    call check_time
+    test eax, eax
+    jz .qs_stop_check_done
+    mov byte [uci_stop_flag], 1
+    xor eax, eax
+    jmp .qs_exit
+.qs_stop_check_done:
+
+    ; --- selection ordering: brania (MVV-LVA + cap_history) dopredu ---
+    ; skore je predpocitane v qs_score_loop — vyber = pure compare scan
+    mov r10, rcx            ; best index
+    mov r11d, -1            ; best score
+    mov r8, rcx             ; scan index
+
+.qs_sel_loop:
+    cmp r8, r15
+    jge .qs_sel_done
+    mov edx, [rbp - 1568 + r8*4]
     cmp edx, r11d
     jle .qs_sel_next
     mov r11d, edx
     mov r10, r8
-
 .qs_sel_next:
     inc r8
     jmp .qs_sel_loop
@@ -255,6 +259,10 @@ quiescence:
     mov dx, [rbp - 544 + r10*2]
     mov [rbp - 544 + rcx*2], dx
     mov [rbp - 544 + r10*2], ax
+    mov eax, [rbp - 1568 + rcx*4]
+    mov edx, [rbp - 1568 + r10*4]
+    mov [rbp - 1568 + rcx*4], edx
+    mov [rbp - 1568 + r10*4], eax
 
 .qs_sel_picked:
     movzx rax, word [rbp - 544 + rcx*2]
