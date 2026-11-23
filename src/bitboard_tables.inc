@@ -2,7 +2,7 @@
 ; Do not edit manually.
 
 section .rodata
-global bb_knight_attacks, bb_king_attacks
+global bb_knight_attacks, bb_king_attacks, bb_king_zone2
 global bb_ray_n, bb_ray_s, bb_ray_e, bb_ray_w
 global bb_ray_ne, bb_ray_nw, bb_ray_se, bb_ray_sw
 bb_knight_attacks:
@@ -136,6 +136,72 @@ bb_king_attacks:
     dq 0x5070000000000000
     dq 0xa0e0000000000000
     dq 0x40c0000000000000
+
+bb_king_zone2:
+    dq 0x0000000000070707
+    dq 0x00000000000f0f0f
+    dq 0x00000000001f1f1f
+    dq 0x00000000003e3e3e
+    dq 0x00000000007c7c7c
+    dq 0x0000000000f8f8f8
+    dq 0x0000000000f0f0f0
+    dq 0x0000000000e0e0e0
+    dq 0x0000000007070707
+    dq 0x000000000f0f0f0f
+    dq 0x000000001f1f1f1f
+    dq 0x000000003e3e3e3e
+    dq 0x000000007c7c7c7c
+    dq 0x00000000f8f8f8f8
+    dq 0x00000000f0f0f0f0
+    dq 0x00000000e0e0e0e0
+    dq 0x0000000707070707
+    dq 0x0000000f0f0f0f0f
+    dq 0x0000001f1f1f1f1f
+    dq 0x0000003e3e3e3e3e
+    dq 0x0000007c7c7c7c7c
+    dq 0x000000f8f8f8f8f8
+    dq 0x000000f0f0f0f0f0
+    dq 0x000000e0e0e0e0e0
+    dq 0x0000070707070700
+    dq 0x00000f0f0f0f0f00
+    dq 0x00001f1f1f1f1f00
+    dq 0x00003e3e3e3e3e00
+    dq 0x00007c7c7c7c7c00
+    dq 0x0000f8f8f8f8f800
+    dq 0x0000f0f0f0f0f000
+    dq 0x0000e0e0e0e0e000
+    dq 0x0007070707070000
+    dq 0x000f0f0f0f0f0000
+    dq 0x001f1f1f1f1f0000
+    dq 0x003e3e3e3e3e0000
+    dq 0x007c7c7c7c7c0000
+    dq 0x00f8f8f8f8f80000
+    dq 0x00f0f0f0f0f00000
+    dq 0x00e0e0e0e0e00000
+    dq 0x0707070707000000
+    dq 0x0f0f0f0f0f000000
+    dq 0x1f1f1f1f1f000000
+    dq 0x3e3e3e3e3e000000
+    dq 0x7c7c7c7c7c000000
+    dq 0xf8f8f8f8f8000000
+    dq 0xf0f0f0f0f0000000
+    dq 0xe0e0e0e0e0000000
+    dq 0x0707070700000000
+    dq 0x0f0f0f0f00000000
+    dq 0x1f1f1f1f00000000
+    dq 0x3e3e3e3e00000000
+    dq 0x7c7c7c7c00000000
+    dq 0xf8f8f8f800000000
+    dq 0xf0f0f0f000000000
+    dq 0xe0e0e0e000000000
+    dq 0x0707070000000000
+    dq 0x0f0f0f0000000000
+    dq 0x1f1f1f0000000000
+    dq 0x3e3e3e0000000000
+    dq 0x7c7c7c0000000000
+    dq 0xf8f8f80000000000
+    dq 0xf0f0f00000000000
+    dq 0xe0e0e00000000000
 
 bb_ray_n:
     dq 0x0101010101010100

@@ -14,6 +14,9 @@
 %ifndef ENABLE_PL_INFRA
 %define ENABLE_PL_INFRA 1
 %endif
+%ifndef ENABLE_PL_INVARIANT
+%define ENABLE_PL_INVARIANT 0
+%endif
 
 ; Bitboard layout helper konstanty (infra vrstva; bez zmeny evaluacnej logiky).
 BB_SLOT_BYTES         equ 8
@@ -165,7 +168,7 @@ extern nnue3_eval, nnue3_ready
 extern prof_evals
 extern moved_piece, captured_piece, promo_pieces
 extern bb_pieces, bb_side, bb_occ
-extern bb_knight_attacks
+extern bb_knight_attacks, bb_king_zone2
 extern bb_attacks_bishop, bb_attacks_rook, bb_attacks_queen
 extern pl_lists, pl_counts, pl_dirty
 
@@ -177,24 +180,23 @@ extern pl_lists, pl_counts, pl_dirty
 ;             2 = bb_attacks_rook, 3 = bb_attacks_queen
 ;   outpost:  1 = vyhodnotit outpost bonus (konstanty KNIGHT vs BISHOP)
 ; Register set pasu (nastaveny pred blokom v .mobility):
-;   [rbp-112] = vlastna maska (vylucenie vlastnych policok),
+;   [rbp-112] = invertovana vlastna maska (vylucenie vlastnych policok),
 ;   [rbp-120] = base slotov, r13d = farba (0/8), r15d = MG acc,
-;   [rbp-48] = EG acc, rbx = board base;
-;   lokalne: r12 = sq, [rbp-96] = iteracna maska
+;   [rbp-48] = EG acc, rbx = iteracna maska;
+;   lokalne: r12 = sq. Po makrach sa rbx obnovi ako board base.
 ; Pocty su ekvivalentne povodnemu mailbox MOB_WALK countingu:
 ; prazdne + super policka, vlastna figura blokuje (aj seba).
 ; ============================================================
 %macro MOB_BLOCK 4
     mov r14d, %2
     mov rax, [rbp - 120]
-    mov rdx, [rax + %1]
-    mov [rbp - 96], rdx         ; iteracna maska (prezije scoring clobbery)
+    mov rbx, [rax + %1]
 %%loop:
-    mov rdi, [rbp - 96]
-    test rdi, rdi
+    test rbx, rbx
     jz %%done
-    bsf r12, rdi
-    btr qword [rbp - 96], r12
+    bsf r12, rbx
+    lea rax, [rbx - 1]
+    and rbx, rax
 %if %4
     call eval_knight_outpost
     test eax, eax
@@ -248,9 +250,7 @@ extern pl_lists, pl_counts, pl_dirty
   %endif
     mov rcx, rax
 %endif
-    mov rdx, [rbp - 112]
-    not rdx
-    and rcx, rdx
+    and rcx, [rbp - 112]
     popcnt rcx, rcx
     ; MG mobility: w * (count - baseline)
     mov eax, ecx
@@ -577,7 +577,8 @@ evaluate:
     ; [rbp-72] = king attack score pre bieleho (utok na cierneho krala) (dword)
     ; [rbp-76] = king attack score pre cierneho (utok na bieleho krala) (dword)
     ; [rbp-100] = baseline r15 pri prepocitavani pawn struct (dword)
-    ; [rbp-112] = vlastna maska strany (mobility), [rbp-120] = base
+    ; [rbp-96] = zona2 bieleho krala, [rbp-88] = zona2 cierneho krala
+    ; [rbp-112] = invertovana vlastna maska (mobility), [rbp-120] = base
     ;   bb_pieces slotov, [rbp-128] = color idx (mobility)
     xor eax, eax
     mov [rbp - 8], rax
@@ -594,21 +595,48 @@ evaluate:
 
 .scan_start:
     xor r15d, r15d          ; MG akumulator
+
+    ; Pozicie kralov a ich tropizmus zony su zname pred hlavnym skenom.
+    lea rax, [bb_pieces]
+    mov rdx, [rax + 5*8]
+    test rdx, rdx
+    jz .trop_wk_ready
+    bsf rcx, rdx
+    mov [rbp - 64], ecx
+.trop_wk_ready:
+    mov rdx, [rax + 11*8]
+    test rdx, rdx
+    jz .trop_bk_ready
+    bsf rcx, rdx
+    mov [rbp - 68], ecx
+.trop_bk_ready:
+    lea rax, [bb_king_zone2]
+    mov ecx, [rbp - 64]
+    mov rdx, [rax + rcx*8]
+    mov [rbp - 96], rdx
+    mov ecx, [rbp - 68]
+    mov rdx, [rax + rcx*8]
+    mov [rbp - 88], rdx
+
 %if ENABLE_PL_INFRA = 1
     cmp byte [pl_dirty], 0
     jne .scan_board
+%if ENABLE_PL_INVARIANT = 1
     lea rax, [pl_lists]
     mov [eval_dbg_lp_lists_base], rax
     lea rax, [pl_counts]
     mov [eval_dbg_lp_counts_base], rax
+%endif
     xor r10d, r10d          ; piece index 0..11
 
 .scan_piece_kind:
     cmp r10d, 12
     jge .scan_done
     movzx r11d, byte [pl_counts + r10]
+%if ENABLE_PL_INVARIANT = 1
     mov byte [eval_dbg_lp_counts + r10], r11b
     mov byte [eval_dbg_lp_first + r10], 255
+%endif
     test r11d, r11d
     jz .scan_next_kind
     mov dword [rbp - 104], r11d
@@ -625,9 +653,11 @@ evaluate:
     jge .scan_next_kind
     mov r8, [rbp - 120]
     movzx r12d, byte [r8 + rax]
+%if ENABLE_PL_INVARIANT = 1
     test eax, eax
     jne .scan_after_first_dbg
     mov byte [eval_dbg_lp_first + r10], r12b
+%endif
 .scan_after_first_dbg:
     mov r14d, r10d
     cmp r14d, 6
@@ -742,24 +772,31 @@ evaluate:
     movzx eax, byte [rdi + r14]
     add dword [rbp - 56], eax
 
-    ; policka kralov pre king safety
-    cmp r14d, KING
-    jne .collect
-    test r13d, r13d
-    jnz .king_b_sq
-    mov [rbp - 64], r12d
-    jmp .collect
-.king_b_sq:
-    mov [rbp - 68], r12d
-
 .collect:
-    ; zber dat pre bishop pair (pawn masky/file counts sa beru priamo
-    ; z bitboardov po skene — pozri .pawn_from_bb)
+    ; Tropizmus priamo v hlavnom skene: N/B/R/Q vo zone2 cieloveho krala.
     cmp r14d, PAWN
     je .piece_eval_done
-    cmp r14d, BISHOP
-    jne .piece_eval_done
+    cmp r14d, KING
+    je .piece_eval_done
+    mov rax, [rbp - 88]
+    test r13d, r13d
+    jz .piece_trop_zone
+    mov rax, [rbp - 96]
+.piece_trop_zone:
+    bt rax, r12
+    jnc .col_bishop
+    lea rdi, [tropism_weights]
+    movzx eax, byte [rdi + r14]
+    test r13d, r13d
+    jnz .piece_trop_black
+    add dword [rbp - 72], eax
+    jmp .col_bishop
+.piece_trop_black:
+    add dword [rbp - 76], eax
+
 .col_bishop:
+    ; zber dat pre bishop pair (pawn masky/file counts sa beru priamo
+    ; z bitboardov po skene — pozri .pawn_from_bb)
     cmp r14d, BISHOP
     jne .piece_eval_done
     test r13d, r13d
@@ -819,7 +856,8 @@ evaluate:
     shl r13d, 3                  ; farba 0/8
     lea rax, [bb_side]
     mov rax, [rax + r12*8]
-    mov [rbp - 112], rax         ; vlastna maska
+    not rax
+    mov [rbp - 112], rax         ; invertovana vlastna maska
     lea rax, [r12 + r12*2]
     shl rax, 4                   ; color*48 (BB_COLOR_STRIDE_BYTES)
     lea rdx, [bb_pieces]
@@ -831,6 +869,7 @@ evaluate:
     MOB_BLOCK 8,  BISHOP, 1, 1
     MOB_BLOCK 16, ROOK,   2, 0
     MOB_BLOCK 24, QUEEN,  3, 0
+    lea rbx, [board]
 
     inc qword [rbp - 128]
     cmp qword [rbp - 128], 2
@@ -1021,130 +1060,7 @@ evaluate:
 .ks_castle_done:
 
     ; ================= KING TROPISM (MG only) =================
-    ; Pre kazdu nePesiacku nKralovsku figuru: Chebyshev <= 2 od nepriatelovho krala
-    ; biela figura -> utok na cierneho krala ([rbp-68]); cierna -> na bieleho ([rbp-64])
-%if ENABLE_PL_INFRA = 1
-    cmp byte [pl_dirty], 0
-    jne .trop_board
-    xor r10d, r10d          ; piece index 0..11
-
-.trop_kind_loop:
-    cmp r10d, 12
-    jge .trop_done
-    mov r14d, r10d
-    cmp r14d, 6
-    jb .trop_kind_white
-    sub r14d, 6
-    mov r13d, BLACK
-    jmp .trop_kind_type
-.trop_kind_white:
-    xor r13d, r13d
-.trop_kind_type:
-    inc r14d
-    cmp r14d, PAWN
-    je .trop_kind_next
-    cmp r14d, KING
-    je .trop_kind_next
-    movzx r11d, byte [pl_counts + r10]
-    test r11d, r11d
-    jz .trop_kind_next
-    mov dword [rbp - 104], r11d
-    mov r8, r10
-    shl r8, 4
-    lea rax, [pl_lists]
-    add r8, rax
-    mov [rbp - 120], r8
-    mov dword [rbp - 80], 0
-
-.trop_entry_loop:
-    mov eax, dword [rbp - 80]
-    cmp eax, dword [rbp - 104]
-    jge .trop_kind_next
-    mov r8, [rbp - 120]
-    movzx r12d, byte [r8 + rax]
-    jmp .trop_piece
-
-.trop_piece_next:
-    inc dword [rbp - 80]
-    jmp .trop_entry_loop
-
-.trop_kind_next:
-    inc r10d
-    jmp .trop_kind_loop
-
-.trop_board:
-%endif
-    lea rsi, [board]
-    xor r12, r12
-.trop_loop:
-    movzx eax, byte [rsi + r12]
-    test eax, eax
-    jz .trop_next_board
-    mov r13d, eax
-    and r13d, COLOR_MASK
-    mov r14d, eax
-    and r14d, PIECE_MASK
-    cmp r14d, PAWN
-    je .trop_next_board
-    cmp r14d, KING
-    je .trop_next_board
-
-.trop_piece:
-    ; vybrat cieloveho krala
-    test r13d, r13d
-    jnz .trop_is_black
-    mov ebx, [rbp - 68]         ; cierna figura: biely utocnik -> cierne kralov sq
-    jmp .trop_dist
-.trop_is_black:
-    mov ebx, [rbp - 64]         ; cierna figura -> biely kral
-.trop_dist:
-    ; file distance
-    mov ecx, r12d
-    and ecx, 7
-    mov edx, ebx
-    and edx, 7
-    sub ecx, edx
-    test ecx, ecx
-    jns .trop_fok
-    neg ecx
-.trop_fok:
-    ; rank distance
-    mov r8d, r12d
-    shr r8d, 3
-    mov r9d, ebx
-    shr r9d, 3
-    sub r8d, r9d
-    test r8d, r8d
-    jns .trop_rok
-    neg r8d
-.trop_rok:
-    ; chebyshev = max
-    cmp ecx, r8d
-    jge .trop_cheb
-    mov ecx, r8d
-.trop_cheb:
-    cmp ecx, 2
-    jg .trop_piece_done
-    lea rdi, [tropism_weights]
-    movzx eax, byte [rdi + r14]
-    test r13d, r13d
-    jnz .trop_acc_black
-    add dword [rbp - 72], eax   ; biely utoci na cierneho krala
-    jmp .trop_piece_done
-.trop_acc_black:
-    add dword [rbp - 76], eax   ; cierny utoci na bieleho krala
-
-.trop_piece_done:
-%if ENABLE_PL_INFRA = 1
-    cmp byte [pl_dirty], 0
-    je .trop_piece_next
-%endif
-
-.trop_next_board:
-    inc r12
-    cmp r12, 64
-    jl .trop_loop
-
+    ; Akumulovany v hlavnom skene cez bb_king_zone2 masky.
 .trop_done:
 
     ; aplikovat: cap na 16, * TROPISM_SCALE, len v MG
