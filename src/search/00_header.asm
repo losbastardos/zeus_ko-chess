@@ -48,6 +48,15 @@ DEFAULT REL
 %ifndef LMR_EXTRA_NON_IMPROVING
 %define LMR_EXTRA_NON_IMPROVING 1
 %endif
+%ifndef NULL_MOVE_R
+%define NULL_MOVE_R 3
+%endif
+%ifndef PROBCUT_MARGIN
+%define PROBCUT_MARGIN 200
+%endif
+%ifndef LMP_BASE
+%define LMP_BASE 3
+%endif
 %ifndef ENABLE_SINGULAR
 %define ENABLE_SINGULAR 1
 %endif

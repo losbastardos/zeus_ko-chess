@@ -208,7 +208,7 @@ lmr-param-sweep: $(TARGET_STATIC)
 	  $(LOG_RUN) "$$PYBIN" tests/tuning/lmr_lmp_rfp_scan.py --lmr-param-sweep --suite "$(or $(SUITE),tests/suites/external/arasan2026.epd)" --depths "$(or $(DEPTHS),6,8)" --timeout "$(or $(TIMEOUT),900s)" $$LMR_IDX_ARG $$LMR_DEP_ARG $$LMR_BASE_ARG $$LMR_NIMP_ARG --lmp "$(or $(LMP),1)" --rfp "$(or $(RFP),1)" --report "$(or $(REPORT),tests/reports/lmr_param_sweep.txt)" --csv "$(or $(CSV),tests/reports/lmr_param_sweep.csv)"; \
 	fi
 
-SPSA_DEFAULT_PARAMS := LMR_INDEX_MIN:3:9:5,LMR_DEPTH_MIN:2:5:3,LMR_BASE_REDUCTION:0:3:1,LMR_EXTRA_NON_IMPROVING:0:1:1,RAZOR_MARGIN:100:400:250,FUTILITY_MARGIN:50:300:150
+SPSA_DEFAULT_PARAMS := LMR_INDEX_MIN:3:9:5,LMR_DEPTH_MIN:2:5:3,LMR_BASE_REDUCTION:0:3:1,LMR_EXTRA_NON_IMPROVING:0:1:1,RAZOR_MARGIN:100:400:250,FUTILITY_MARGIN:50:300:150,NULL_MOVE_R:2:4:3,PROBCUT_MARGIN:100:300:200,LMP_BASE:2:5:3
 
 spsa: $(TARGET_STATIC)
 	@PYBIN="$(or $(TUNE_PYTHON),python3)"; \

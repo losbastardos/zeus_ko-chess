@@ -201,8 +201,6 @@ negamax:
     ; --- PROBCUT (depth >= 5, !in_check, nie v singular sub-searchi) ---
     ; Skus brania s oknom (beta+PROBCUT_MARGIN, beta+PROBCUT_MARGIN+1) na depth-4.
     ; Ak fail-high -> prune (tento uzol presiahne beta aj v plnom searchi).
-    ; PROBCUT_MARGIN = 200 cps (Stockfish-like hodnota)
-%define PROBCUT_MARGIN 200
 %if ENABLE_PROBCUT = 0
     jmp .probcut_done
 %endif
@@ -461,9 +459,9 @@ negamax:
     mov byte [enpassant], 255
     call compute_hash
     inc qword [search_ply]
-    ; search: -negamax(depth-3, -beta, -beta+1, allow_null=0)
+    ; search: -negamax(depth-NULL_MOVE_R, -beta, -beta+1, allow_null=0)
     mov rdi, [rbp - 8]
-    sub rdi, 3
+    sub rdi, NULL_MOVE_R
     mov rsi, [rbp - 24]
     neg rsi
     mov rdx, rsi
@@ -1000,7 +998,7 @@ negamax:
 .no_cap_see_prune:
 
     ; --- LMP: neskore tiche tahy pri nizkej hlbke preskoc ---
-    ; !in_check && quiet && depth <= 2 && index >= 3 + depth^2
+    ; !in_check && quiet && depth <= 2 && index >= LMP_BASE + depth^2
 %if ENABLE_LMP = 0
     jmp .no_lmp
 %endif
@@ -1014,7 +1012,7 @@ negamax:
     cmp rdx, 2
     jg .no_lmp
     imul rdx, rdx           ; depth^2
-    add rdx, 3
+    add rdx, LMP_BASE
     cmp rcx, rdx
     jl .no_lmp
     inc rcx                 ; preskoc tah
@@ -1022,7 +1020,7 @@ negamax:
 .no_lmp:
 
     ; --- HISTORY MALUS: za LMP hranicou prunej tiche tahy s nizkym history ---
-    ; !in_check && quiet && index >= 3 + depth^2 && history[side][from][to] <= prah
+    ; !in_check && quiet && index >= LMP_BASE + depth^2 && history[side][from][to] <= prah
     ; (killers/countermoves maju po cut-offe kladne history, netlaci ich to;
     ;  evasion cesta v sachu je vylucena testom [rbp - 44])
 %if ENABLE_HISTORY_MALUS = 0
@@ -1039,7 +1037,7 @@ negamax:
     jb .no_hist_malus
     mov r9, [search_ply]
     imul rdx, rdx           ; depth^2 (LMP hranica)
-    add rdx, 3
+    add rdx, LMP_BASE
     cmp r9, 6
     jae .hm_boundary_ok     ; ply >= 6: plna hranica
     imul rdx, 2             ; ply 4-5: dvojnasobna hranica (jemnejsie)

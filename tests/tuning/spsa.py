@@ -13,8 +13,8 @@ Cyklus k = 1..K (standardne SPSA exponenty gamma=0.101, alpha=0.602):
 
 Build: konstanty su `equ`/`%define` v src/search/00_header.asm (nie -D
 preprocessor workflow), preto sa hodnota prepise priamo v subore a buildne
-sa `make chess-static`. Pozor na header-deps bug v Makefile: obj/search.o
-nesleduje src/search/*.asm, preto sa pred kazdym buildom maze obj/search.o.
+sa `make chess-static`. Makefile sleduje src/search/*.asm dependencies;
+preto sa pred kazdym buildom maze obj/search.o.
 Pri chybe/interrupte sa header obnovi z .bak zalohy (try/finally).
 
 Match runner: cutechess-cli (default, --match-runner cutechess) alebo
@@ -60,10 +60,10 @@ ALPHA = 0.602  # ak = a / k^alpha (standard SPSA)
 HEADER_DEFAULT = "src/search/00_header.asm"
 ENGINE_TARGET_DEFAULT = "chess-static"
 
-# Cielove parametre: vsetky su pomenovane konstanty v src/search/00_header.asm
-# editovatelne cez regex (ziadna inline logika). RFP margin (imul 120) a
-# null-move R (sub rdi, 3) su inline konstanty v 40_negamax_a.asm — podla
-# dohody sa skipuju; namiesto nich RAZOR_MARGIN a FUTILITY_MARGIN (equ).
+# Cielove parametre su pomenovane konstanty v src/search/00_header.asm
+# editovatelne cez regex (ziadna inline logika). RFP margin (imul 120) je
+# stale inline v 40_negamax_a.asm a preskoeny; null-move R, ProbCut margin
+# a LMP base su uz centralizovane v hlavicke.
 DEFAULT_PARAMS = (
     "LMR_INDEX_MIN:3:9:5,"
     "LMR_DEPTH_MIN:2:5:3,"
@@ -160,8 +160,7 @@ def rewrite_header(path: str, values: dict[str, int]) -> None:
 
 
 def build_engine(repo: str, target: str) -> None:
-    # Header-deps bug: obj/search.o nesleduje src/search/*.asm includovane
-    # cez src/search.asm — bez mazania obj by sa zmena konstant neprejavila.
+    # Explicitne prelozit search objekt aj pri priamych rewrite-header zmenach.
     cmd = f"rm -f obj/search.o && make {shlex.quote(target)}"
     proc = subprocess.run(cmd, shell=True, cwd=repo, capture_output=True, text=True)
     if proc.returncode != 0 or not os.path.exists(os.path.join(repo, target)):
