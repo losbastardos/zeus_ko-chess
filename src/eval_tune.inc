@@ -22,6 +22,12 @@ ROOK_SEVENTH   equ 25
 ROOK_BEHIND_PP equ 18    ; veza za prekonajucim pesiakom
 TEMPO_BONUS    equ 22
 
+; STM threat: napadnute N/B/R/Q, disjunktne nechranene a branene
+HANGING_MG           equ 0
+HANGING_EG           equ 0
+THREAT_DEFENDED_MG   equ 0
+THREAT_DEFENDED_EG   equ 0
+
 ; mobility: bonus za dosiahnutelne policko (N/B/R/Q), MG/EG
 ; indexy: 0=prazdne,1=pesiak,2=jazdec,3=strelec,4=veza,5=dama,6=kral
 mob_w_mg:   db 0, 0, 5, 5, 3, 1, 0
