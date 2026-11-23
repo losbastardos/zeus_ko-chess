@@ -490,30 +490,15 @@ is_square_attacked_bb:
     shl rdi, cl                  ; test bit = 1<<sq
     lea rsi, [bb_pieces]
 
-    ; --- pesiaci ---
-    mov rax, [rsi + r11*8]
-    test r11d, r11d
-    jnz .black_pawns
-    mov rdx, rax                 ; biele: (bb<<7 & ~FILE_H) | (bb<<9 & ~FILE_A)
-    shl rdx, 7
-    mov rcx, ~BB_FILE_H
-    and rdx, rcx
-    shl rax, 9
-    mov rcx, ~BB_FILE_A
-    and rax, rcx
-    or rax, rdx
-    jmp .pawn_test
-.black_pawns:                    ; cierne: (bb>>9 & ~FILE_H) | (bb>>7 & ~FILE_A)
-    mov rdx, rax
-    shr rdx, 9
-    mov rcx, ~BB_FILE_H
-    and rdx, rcx
-    shr rax, 7
-    mov rcx, ~BB_FILE_A
-    and rax, rcx
-    or rax, rdx
-.pawn_test:
-    test rax, rdi
+    ; --- pesiaci: tabulka priamych utocnikov na cielove policko ---
+    mov ecx, ebx
+    xor ecx, 1                  ; enemy side 0/1 -> table offset 0/64
+    shl rcx, 6
+    add rcx, r10
+    lea rax, [bb_pawn_attackers]
+    mov rax, [rax + rcx*8]
+    and rax, [rsi + r11*8]
+    test rax, rax
     jnz .attacked
 
     ; --- jazdci ---

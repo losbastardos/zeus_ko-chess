@@ -32,7 +32,7 @@ section .text
 
 extern board, side
 extern bb_occ, bb_pieces
-extern bb_knight_attacks, bb_king_attacks
+extern bb_knight_attacks, bb_king_attacks, bb_see_pawn_attackers
 extern bb_attacks_bishop, bb_attacks_rook
 extern promo_pieces
 
@@ -244,38 +244,12 @@ see:
     ; ---- swap loop ----
     xor ebx, ebx                ; d = 0
 .swap_loop:
-    ; maska tbit = 1 << to
-    mov rax, 1
-    mov ecx, r12d
-    shl rax, cl
-
-    ; --- pesiaci (slot 0) ---
-    test r13d, r13d
-    jnz .atk_black_pawns
-    ; bieli utocnici: t-7 (t nie FILE_H), t-9 (t nie FILE_A)
-    ; file guardy patria na CIEL pred shiftom (inak wrap a7->h5 typ chyb)
-    mov rdx, rax
-    mov rcx, BB_NOT_FILE_H
-    and rdx, rcx
-    shr rdx, 7
-    mov rsi, rax
-    mov rcx, BB_NOT_FILE_A
-    and rsi, rcx
-    shr rsi, 9
-    or rdx, rsi
-    jmp .atk_pawns_ready
-.atk_black_pawns:
-    ; cierni utocnici: t+7 (t nie FILE_A), t+9 (t nie FILE_H)
-    mov rdx, rax
-    mov rcx, BB_NOT_FILE_A
-    and rdx, rcx
-    shl rdx, 7
-    mov rsi, rax
-    mov rcx, BB_NOT_FILE_H
-    and rsi, rcx
-    shl rsi, 9
-    or rdx, rsi
-.atk_pawns_ready:
+    ; --- pesiaci: tabulka zdrojovych utocnikov na r12 ---
+    mov ecx, r13d
+    shl ecx, 6
+    add ecx, r12d
+    lea rdx, [bb_see_pawn_attackers]
+    mov rdx, [rdx + rcx*8]
     mov ecx, r13d
     imul ecx, ecx, 6            ; side base slot
     and rdx, [r14 + rcx*8]
