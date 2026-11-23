@@ -478,26 +478,21 @@ bb_attacks_queen:
 ; Vystup: eax = 1 ak je policko napadnute superom, inak 0
 ; Poziadavka: bb stav je aktualny (invariant F1)
 ; Pesiaci/jazdec/kral identicky s povodnou logikou bb.asm,
-; slidery cez bb_attacks_* s rdx = bb_occ.
+; slidery cez inline magic lookup s occupancy z bb_occ.
 ; ============================================================
 is_square_attacked_bb:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov r12d, eax                ; sq
-    mov r13d, ebx                ; side: 0 = biely, 1 = cierny
-    xor r13d, 1                  ; enemy_idx
-    imul r13d, r13d, 6           ; enemy base slot
-    mov r14, 1
-    mov ecx, r12d
-    shl r14, cl                  ; test bit = 1<<sq
-    lea r15, [bb_pieces]
+    mov r10d, eax                ; sq
+    mov r11d, ebx                ; side: 0 = biely, 1 = cierny
+    xor r11d, 1                  ; enemy_idx
+    imul r11d, r11d, 6           ; enemy base slot
+    mov ecx, r10d
+    mov rdi, 1
+    shl rdi, cl                  ; test bit = 1<<sq
+    lea rsi, [bb_pieces]
 
     ; --- pesiaci ---
-    mov rax, [r15 + r13*8]
-    test r13d, r13d
+    mov rax, [rsi + r11*8]
+    test r11d, r11d
     jnz .black_pawns
     mov rdx, rax                 ; biele: (bb<<7 & ~FILE_H) | (bb<<9 & ~FILE_A)
     shl rdx, 7
@@ -518,73 +513,76 @@ is_square_attacked_bb:
     and rax, rcx
     or rax, rdx
 .pawn_test:
-    test rax, r14
+    test rax, rdi
     jnz .attacked
 
     ; --- jazdci ---
     lea rax, [bb_knight_attacks]
-    mov rcx, r12
+    mov rcx, r10
     mov rax, [rax + rcx*8]
-    lea rcx, [r13 + 1]
-    and rax, [r15 + rcx*8]
+    lea rcx, [r11 + 1]
+    and rax, [rsi + rcx*8]
     jnz .attacked
 
     ; --- kral ---
     lea rax, [bb_king_attacks]
-    mov rcx, r12
+    mov rcx, r10
     mov rax, [rax + rcx*8]
-    lea rcx, [r13 + 5]
-    and rax, [r15 + rcx*8]
+    lea rcx, [r11 + 5]
+    and rax, [rsi + rcx*8]
     jnz .attacked
 
-    ; --- slidery: ciele do r8 (bishop|queen), r9 (rook|queen) ---
-    lea rcx, [r13 + 2]
-    mov r8, [r15 + rcx*8]
-    lea rcx, [r13 + 4]
-    or r8, [r15 + rcx*8]
-    lea rcx, [r13 + 3]
-    mov r9, [r15 + rcx*8]
-    lea rcx, [r13 + 4]
-    or r9, [r15 + rcx*8]
-    lea rcx, [bb_occ]
-    mov r10, [rcx]               ; occupancy
+    ; --- slidery: ciele do rdi (bishop|queen), r11 (rook|queen) ---
+    lea rcx, [r11 + 2]
+    mov rdi, [rsi + rcx*8]
+    lea rcx, [r11 + 4]
+    or rdi, [rsi + rcx*8]
+    lea rcx, [r11 + 3]
+    mov rdx, [rsi + rcx*8]
+    lea rcx, [r11 + 4]
+    or rdx, [rsi + rcx*8]
+    mov r11, rdx
 
-    test r8, r8
+    test rdi, rdi
     jz .rook_part                ; nema zmysel dotaz bez cielovej figury
-    push r8
-    push r9
-    mov eax, r12d
-    mov rdx, r10
-    call bb_attacks_bishop
-    pop r9
-    pop r8
-    test rax, r8
+    mov r9d, r10d
+    shl r9, 5
+    lea r8, [magics_bishop]
+    mov rdx, [bb_occ]
+    and rdx, [r8 + r9]
+    imul rdx, [r8 + r9 + 8]
+    mov rcx, [r8 + r9 + 16]
+    shr rdx, cl
+    mov rax, [r8 + r9 + 24]
+    add rax, rdx
+    lea r8, [magic_attacks]
+    mov rax, [r8 + rax*8]
+    test rax, rdi
     jnz .attacked
 
 .rook_part:
-    test r9, r9
+    test r11, r11
     jz .not_attacked
-    push r8
-    push r9
-    mov eax, r12d
-    mov rdx, r10
-    call bb_attacks_rook
-    pop r9
-    pop r8
-    test rax, r9
+    mov r9d, r10d
+    shl r9, 5
+    lea r8, [magics_rook]
+    mov rdx, [bb_occ]
+    and rdx, [r8 + r9]
+    imul rdx, [r8 + r9 + 8]
+    mov rcx, [r8 + r9 + 16]
+    shr rdx, cl
+    mov rax, [r8 + r9 + 24]
+    add rax, rdx
+    lea r8, [magic_attacks]
+    mov rax, [r8 + rax*8]
+    test rax, r11
     jnz .attacked
 
 .not_attacked:
     xor eax, eax
-    jmp .ret
+    ret
 .attacked:
     mov eax, 1
-.ret:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
     ret
 
 section .bss
