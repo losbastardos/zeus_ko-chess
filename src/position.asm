@@ -495,7 +495,7 @@ is_square_attacked_bb:
     xor ecx, 1                  ; enemy side 0/1 -> table offset 0/64
     shl rcx, 6
     add rcx, r10
-    lea rax, [bb_pawn_attackers]
+    lea rax, [bb_see_pawn_attackers]
     mov rax, [rax + rcx*8]
     and rax, [rsi + r11*8]
     test rax, rax

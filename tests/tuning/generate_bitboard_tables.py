@@ -82,19 +82,6 @@ def main() -> int:
 
     knight = [bb_for_targets(i, knight_deltas) for i in range(64)]
     king = [bb_for_targets(i, king_deltas) for i in range(64)]
-    pawn_attackers = []
-    for side in range(2):
-        for target in range(64):
-            attackers = 0
-            for source in range(64):
-                bit = 1 << source
-                if side == 0:
-                    attacks = ((bit << 7) & 0x7f7f7f7f7f7f7f7f) | ((bit << 9) & 0xfefefefefefefefe)
-                else:
-                    attacks = ((bit >> 9) & 0x7f7f7f7f7f7f7f7f) | ((bit >> 7) & 0xfefefefefefefefe)
-                if attacks & (1 << target):
-                    attackers |= bit
-            pawn_attackers.append(attackers)
     see_pawn_attackers = [
         bb_for_targets(i, [(-1, -1), (1, -1)] if side == 0 else [(-1, 1), (1, 1)])
         for side in range(2)
@@ -115,14 +102,12 @@ def main() -> int:
     text.append("")
     text.append("section .rodata")
     text.append("global bb_knight_attacks, bb_king_attacks, bb_king_zone2")
-    text.append("global bb_pawn_attackers, bb_see_pawn_attackers")
+    text.append("global bb_see_pawn_attackers")
     text.append("global bb_ray_n, bb_ray_s, bb_ray_e, bb_ray_w")
     text.append("global bb_ray_ne, bb_ray_nw, bb_ray_se, bb_ray_sw")
     text.append(emit_table("bb_knight_attacks", knight))
     text.append("")
     text.append(emit_table("bb_king_attacks", king))
-    text.append("")
-    text.append(emit_table("bb_pawn_attackers", pawn_attackers))
     text.append("")
     text.append(emit_table("bb_see_pawn_attackers", see_pawn_attackers))
     text.append("")
