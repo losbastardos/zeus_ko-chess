@@ -223,7 +223,8 @@ filter_legal_moves:
 ; ============================================================
 ; filter_apply_move - pure-bit aplikacia tahu r12 na bb stav
 ; (board[64] sa NEDOTYKA; typ hybanej figury sa zisti z bitov)
-; Vystup: rbx = from, r13 = to, r14 = flags, r15 = captured byte
+; Vystup: rbx = from, r13 = to, r14 = flags, r15d = captured byte,
+;         r15[63:32] = slot hybanej figury pre rychly undo
 ; Nici: rax, rcx, rdx, rsi, rdi, r8-r11
 ; ============================================================
 filter_apply_move:
@@ -273,6 +274,8 @@ filter_apply_move:
     jl .find_m
     jmp .fin                ; nenajdene (nemalo by nastat)
 .found_m:
+    mov r15, rcx
+    shl r15, 32
     mov edx, r10d
     add edx, ecx
     xor [rdi + rdx*8], r8
@@ -281,6 +284,7 @@ filter_apply_move:
 
 ; ---------- promocia ----------
 .promo:
+    mov r15d, 0
     lea rdi, [bb_pieces]
     xor [rdi + r10*8], r8           ; pesiac odchadza z from
     lea rdi, [promo_pieces]
@@ -304,7 +308,7 @@ filter_apply_move:
     lea rdi, [bb_side]
     test [rdi + rdx*8], r9          ; je na to superova figura?
     jnz .cap
-    xor r15d, r15d
+    xor r15b, r15b
     lea rdi, [bb_occ]
     xor [rdi], r9                   ; bez capture: to sa obsadzuje
     jmp .fin
@@ -322,12 +326,12 @@ filter_apply_move:
     jl .find_c
     jmp .fin
 .found_c:
-    mov r15d, ecx
-    inc r15d                        ; captured = typ | enemy<<3
+    mov r15b, cl
+    inc r15b                        ; captured = typ | enemy<<3
     movzx edx, byte [side]
     xor edx, 1
     shl edx, 3
-    or r15d, edx
+    or r15b, dl
     mov edx, r11d
     add edx, ecx
     lea rdi, [bb_pieces]
@@ -340,6 +344,7 @@ filter_apply_move:
 
 ; ---------- en passant ----------
 .ep:
+    mov r15d, 0
     ; brany pesiac: biely to-8, cierny to+8
     mov rdx, r13
     cmp byte [side], 0
@@ -366,15 +371,17 @@ filter_apply_move:
     xor rsi, rax
     lea rdi, [bb_occ]
     xor [rdi], rsi
-    mov r15d, PAWN
+    mov r15b, PAWN
     movzx edx, byte [side]
     xor edx, 1
     shl edx, 3
-    or r15d, edx
+    or r15b, dl
     jmp .fin
 
 ; ---------- rosada ----------
 .castle:
+    mov r15, KING - 1
+    shl r15, 32
     mov rsi, r8
     xor rsi, r9                     ; kralovska delta
     lea rdi, [bb_pieces]
@@ -415,7 +422,7 @@ filter_apply_move:
     xor [rdi + rdx*8], rsi
     lea rdi, [bb_occ]
     xor [rdi], rsi
-    xor r15d, r15d                  ; captured = EMPTY
+    xor r15b, r15b                  ; captured = EMPTY
 
 .fin:
     pop rcx
@@ -423,8 +430,8 @@ filter_apply_move:
 
 ; ============================================================
 ; filter_unmake_move - inverzna delta (xor je samoinverzny)
-; Vstup: rbx = from, r13 = to, r14 = flags, r15 = captured byte
-;        (side = mover, neprepinane)
+; Vstup: rbx = from, r13 = to, r14 = flags, r15d = captured byte,
+;        r15[63:32] = slot hybanej figury (side = mover, neprepinane)
 ; ============================================================
 filter_unmake_move:
     push rcx                ; zachovaj index filter slucky
@@ -453,18 +460,9 @@ filter_unmake_move:
 ; ---------- normalny tah ----------
 ; po apply je moved figura na 'to': hladaj vlastny slot s tbit
 .u_normal:
-    xor ecx, ecx
-.uf_m:
+    mov rcx, r15
+    shr rcx, 32
     lea rdi, [bb_pieces]
-    mov edx, r10d
-    add edx, ecx
-    test [rdi + rdx*8], r9
-    jnz .ufound_m
-    inc ecx
-    cmp ecx, 6
-    jl .uf_m
-    jmp .u_fin
-.ufound_m:
     mov edx, r10d
     add edx, ecx
     xor [rdi + rdx*8], r9
