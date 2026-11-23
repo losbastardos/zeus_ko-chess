@@ -565,6 +565,7 @@ negamax:
     jge .key_done
 
     movzx rax, word [rbp - 584 + rcx*2]
+    mov dword [rbp - 2632 + rcx*4], -1
     xor edx, edx                 ; kluc = 0
 
     mov r9, rax
@@ -702,26 +703,7 @@ negamax:
     sar esi, 4                   ; 1/16 vahy
     add edx, esi
 .key_tt_check:
-    cmp r14w, ax                 ; TT tah ma absolutnu prioritu
-    jne .key_store
-    add edx, 1000000
-.key_store:
-    mov [rbp - 1608 + rcx*4], edx
-    inc rcx
-    jmp .key_loop
-.key_done:
-
-    ; --- predpocet live-history indexov (raz; tabulkove hodnoty su live,
-    ; ale index/klasifikacia tahu su pocas selection slucky invariantne) ---
-    ; liveidx[i] = -1            -> ziaden live addend (promo bez brania)
-    ; liveidx[i] = idx           -> history[idx]  (quiet)
-    ; liveidx[i] = 0x80000000|idx -> cap_history[idx] (branie/EP/castle)
-    xor rcx, rcx
-.live_loop:
-    cmp rcx, r15
-    jge .live_done
-    mov dword [rbp - 2632 + rcx*4], -1
-    movzx eax, word [rbp - 584 + rcx*2]
+    ; live-history index pocitame v rovnakom prechode ako staticky kluc
     mov r9d, eax
     shr r9d, 12
     and r9d, 0xF                  ; flags
@@ -731,17 +713,15 @@ negamax:
     jb .live_flags0
     cmp r9, FLAG_PROMO_N
     ja .live_flags6
-    ; promo 1-4: branie?
     movzx edi, ax
     shr rdi, 6
-    and edi, 0x3F                 ; to
+    and edi, 0x3F
     lea rsi, [board]
     movzx esi, byte [rsi + rdi]
     test esi, esi
-    jz .live_next                 ; promo bez brania: ziadny addend
+    jz .key_tt_bonus
     jmp .live_cap
 .live_flags6:
-    ; castle: obet = board[to] (vlastna veza)
     movzx edi, ax
     shr rdi, 6
     and edi, 0x3F
@@ -756,7 +736,6 @@ negamax:
     movzx esi, byte [rsi + rdi]
     test esi, esi
     jnz .live_cap
-    ; quiet: history[side*4096 + from*64 + to]
     movzx edi, byte [side]
     shl edi, 12
     mov r9d, eax
@@ -768,13 +747,12 @@ negamax:
     and r9d, 0x3F
     add edi, r9d
     mov [rbp - 2632 + rcx*4], edi
-    jmp .live_next
+    jmp .key_tt_bonus
 .live_ep:
-    xor esi, esi                  ; EP: obet = PESIAK -> index 0
+    xor esi, esi
 .live_cap:
-    ; esi = obet index 0..5; idx = (figura-1)*384 + to*6 + obet
     movzx edi, ax
-    and edi, 0x3F                 ; from
+    and edi, 0x3F
     lea r9, [board]
     movzx edi, byte [r9 + rdi]
     and edi, PIECE_MASK
@@ -782,16 +760,22 @@ negamax:
     imul edi, edi, 384
     mov r9d, eax
     shr r9d, 6
-    and r9d, 0x3F                 ; to
+    and r9d, 0x3F
     imul r9d, r9d, 6
     add edi, r9d
     add edi, esi
     or edi, 0x80000000
     mov [rbp - 2632 + rcx*4], edi
-.live_next:
+.key_tt_bonus:
+    cmp r14w, ax                 ; TT tah ma absolutnu prioritu
+    jne .key_store
+    add edx, 1000000
+.key_store:
+    mov [rbp - 1608 + rcx*4], edx
     inc rcx
-    jmp .live_loop
-.live_done:
+    jmp .key_loop
+.key_done:
+
 
     mov rbx, -INF           ; best
     xor r13d, r13d          ; best move
