@@ -14,6 +14,7 @@
 DEFAULT REL
 
 extern see
+extern pos_bb_init, pos_magics_init
 
 section .data
 
@@ -229,16 +230,58 @@ t13:
     dd -220
     db 0
 
-NUM_TESTS equ 13
+; t14: cierna Qd5, biela Qd1-h5 (tichy) -> Qd5xh5 po ranku = -900
+; (regresny pripad: stara mailbox SEE ignorovala damu po ranku)
+t14:
+    db 4,2,3,5,6,3,2,4
+    db 1,1,1,1,0,1,1,1
+    db 0,0,0,0,0,0,0,0
+    db 0,0,0,0,0,0,0,0
+    db 0,0,0,13,0,0,0,0
+    db 0,0,0,0,0,0,0,0
+    db 9,9,9,0,9,9,9,9
+    db 12,10,11,0,14,11,10,12
+    db 0
+    dw 2499                 ; d1h5
+    dd -900
+    db 0
+; t15: cierna Qd5, biely Bf1-b5 -> Qd5xb5 = -330
+t15:
+    db 4,2,3,5,6,3,2,4
+    db 1,1,1,1,0,1,1,1
+    db 0,0,0,0,0,0,0,0
+    db 0,0,0,0,0,0,0,0
+    db 0,0,0,13,0,0,0,0
+    db 0,0,0,0,0,0,0,0
+    db 9,9,9,0,9,9,9,9
+    db 12,10,11,0,14,11,10,12
+    db 0
+    dw 2117                 ; f1b5
+    dd -330
+    db 0
+; t16: cierny e7e5, biely Nf3 + cierna Qd5: Nxe5, Qxe5 -> 0
+t16:
+    db 4,2,3,5,6,3,0,4
+    db 1,1,1,1,0,1,1,1
+    db 0,0,0,0,0,2,0,0
+    db 0,0,0,0,0,0,0,0
+    db 0,0,0,13,0,0,0,0
+    db 0,0,0,0,0,0,0,0
+    db 9,9,9,0,9,9,9,9
+    db 12,10,11,0,14,11,10,12
+    db 1
+    dw 2356                 ; e7e5
+    dd 0
+    db 0
+
+NUM_TESTS equ 16
 TEST_SIZE equ 72
 
 section .bss
 
 global board, side
-global bb_occ
 board:      resb 64
 side:       resb 1
-bb_occ:     resq 1
 numbuf:     resb 16
 fail_count: resd 1
 
@@ -296,6 +339,7 @@ print_int:
 ; ============================================================
 _start:
     mov dword [fail_count], 0
+    call pos_magics_init    ; magic attack tabulky pre bitboard see
     xor r12d, r12d          ; index testu
     lea r13, [t1]           ; ukazovatel testu
 
@@ -317,18 +361,8 @@ _start:
     mov al, [r13 + 64]
     mov [side], al
 
-    ; bb_occ stub: occupancy z boardu (see ho cita namiesto vlastnej slucky)
-    xor rax, rax
-    xor ecx, ecx
-.occ:
-    cmp byte [board + rcx], 0
-    je .occ_next
-    bts rax, rcx
-.occ_next:
-    inc ecx
-    cmp ecx, 64
-    jl .occ
-    mov [bb_occ], rax
+    ; bitboardy pre see (bb_pieces/bb_side/bb_occ z boardu)
+    call pos_bb_init
 
     ; vypis "test N"
     lea rsi, [msg_t]
@@ -383,3 +417,9 @@ _start:
     mov eax, SYS_EXIT
     mov edi, [fail_count]   ; exit code = pocet zlyhan
     syscall
+; stuby pre position.o (pos_validate diagnostika sa v unit teste nevola)
+global write_cstr, print_number, print_newline
+write_cstr:
+print_number:
+print_newline:
+    ret
