@@ -62,26 +62,24 @@ is_square_attacked:
 ; ============================================================
 is_in_check:
     push rbx
-    push r12
 
-    mov r12, rax
-
-    mov rax, r12
-    call find_king
-    cmp rax, -1
-    jz .not_in_check
-
-    mov rbx, r12
-    call is_square_attacked_bb
+    mov r11d, eax
+    imul eax, 6
+    lea rdx, [bb_pieces]
+    mov rax, [rdx + rax*8 + 5*8]
     test rax, rax
     jz .not_in_check
+    bsf rax, rax
 
-    mov rax, 1
-    jmp .done
+    mov ebx, r11d
+    call is_square_attacked_bb
+    test rax, rax
+    setnz al
+    movzx eax, al
+    pop rbx
+    ret
 .not_in_check:
-    xor rax, rax
-.done:
-    pop r12
+    xor eax, eax
     pop rbx
     ret
 
