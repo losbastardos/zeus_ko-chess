@@ -168,7 +168,7 @@ extern nnue3_eval, nnue3_ready
 extern prof_evals
 extern moved_piece, captured_piece, promo_pieces
 extern bb_pieces, bb_side, bb_occ
-extern bb_knight_attacks, bb_king_zone2, bb_king_attacks
+extern bb_knight_attacks, bb_king_zone2
 extern bb_attacks_bishop, bb_attacks_rook, bb_attacks_queen
 extern pl_lists, pl_counts, pl_dirty
 
@@ -250,8 +250,6 @@ extern pl_lists, pl_counts, pl_dirty
   %endif
     mov rcx, rax
 %endif
-    mov rax, [rbp - 208]
-    or [rax], rcx
     and rcx, [rbp - 112]
     popcnt rcx, rcx
     ; MG mobility: w * (count - baseline)
@@ -460,7 +458,7 @@ evaluate:
     inc qword [prof_evals]
     push rbp
     mov rbp, rsp
-    sub rsp, 248
+    sub rsp, 128
     push rbx
     push r12
     push r13
@@ -582,8 +580,6 @@ evaluate:
     ; [rbp-96] = zona2 bieleho krala, [rbp-88] = zona2 cierneho krala
     ; [rbp-112] = invertovana vlastna maska (mobility), [rbp-120] = base
     ;   bb_pieces slotov, [rbp-128] = color idx (mobility)
-    ; [rbp-192] = attacks_w, [rbp-200] = attacks_b
-    ; [rbp-208] = current attack accumulator pointer
     xor eax, eax
     mov [rbp - 8], rax
     mov [rbp - 16], rax
@@ -596,10 +592,6 @@ evaluate:
     mov [rbp - 68], rax
     mov dword [rbp - 72], 0
     mov dword [rbp - 76], 0
-    xor eax, eax
-    mov [rbp - 192], rax         ; attacks_w
-    mov [rbp - 200], rax         ; attacks_b
-    mov [rbp - 208], rax         ; current attack accumulator pointer
 
 .scan_start:
     xor r15d, r15d          ; MG akumulator
@@ -859,12 +851,6 @@ evaluate:
     lea rbx, [board]
     mov qword [rbp - 128], 0     ; color idx 0=biela, 1=cierna
 .mob_color:
-    lea rax, [rbp - 192]
-    cmp qword [rbp - 128], 0
-    je .mob_attack_dst_ready
-    lea rax, [rbp - 200]
-.mob_attack_dst_ready:
-    mov [rbp - 208], rax
     mov r12, [rbp - 128]
     mov r13d, r12d
     shl r13d, 3                  ; farba 0/8
@@ -883,40 +869,6 @@ evaluate:
     MOB_BLOCK 8,  BISHOP, 1, 1
     MOB_BLOCK 16, ROOK,   2, 0
     MOB_BLOCK 24, QUEEN,  3, 0
-    mov rcx, [rbp - 128]
-    imul rcx, 48
-    lea rsi, [bb_pieces]
-    mov rdx, [rsi + rcx]
-    test r13d, r13d
-    jnz .mob_aux_black_pawns
-    mov rdi, rdx
-    shl rdx, 7
-    mov rsi, 0x7f7f7f7f7f7f7f7f
-    and rdx, rsi
-    shl rdi, 9
-    mov rsi, 0xfefefefefefefefe
-    and rdi, rsi
-    or rdx, rdi
-    jmp .mob_aux_king
-.mob_aux_black_pawns:
-    mov rdi, rdx
-    shr rdx, 9
-    mov rsi, 0x7f7f7f7f7f7f7f7f
-    and rdx, rsi
-    shr rdi, 7
-    mov rsi, 0xfefefefefefefefe
-    and rdi, rsi
-    or rdx, rdi
-.mob_aux_king:
-    lea rsi, [bb_king_attacks]
-    mov ecx, [rbp - 64]
-    cmp qword [rbp - 128], 0
-    je .mob_aux_king_ready
-    mov ecx, [rbp - 68]
-.mob_aux_king_ready:
-    or rdx, [rsi + rcx*8]
-    mov rax, [rbp - 208]
-    or [rax], rdx
     lea rbx, [board]
 
     inc qword [rbp - 128]
@@ -1127,52 +1079,6 @@ evaluate:
 .trop_b_cap:
     imul eax, eax, TROPISM_SCALE
     sub r15d, eax               ; cierny profituje (penalty pre bieleho)
-
-    movzx ecx, byte [side]
-    lea rsi, [bb_pieces]
-    lea rdi, [bb_side]
-    mov r8, [rdi + rcx*8]
-    imul eax, ecx, 6
-    mov rdx, [rsi + rax*8]
-    not rdx
-    and r8, rdx                 ; vlastnych pesiakov nepocitat
-    mov rdx, [rsi + rax*8 + 5*8]
-    not rdx
-    and r8, rdx                 ; krala nepocitat
-    test ecx, ecx
-    jnz .threat_black_stm
-    mov r9, [rbp - 200]         ; enemy attacks
-    mov r10, [rbp - 192]        ; own defense
-    jmp .threat_masks_ready
-.threat_black_stm:
-    mov r9, [rbp - 192]
-    mov r10, [rbp - 200]
-.threat_masks_ready:
-    mov rax, r8
-    and rax, r9                 ; attacked
-    mov rdx, rax
-    and rax, r10
-    popcnt rax, rax
-    mov r9d, eax                ; defended_attacked count
-    not r10
-    and rdx, r10
-    popcnt rdx, rdx
-    mov r8d, edx                ; hanging count
-    imul r10d, r8d, HANGING_MG
-    imul r11d, r9d, THREAT_DEFENDED_MG
-    add r10d, r11d
-    imul r8d, r8d, HANGING_EG
-    imul r9d, r9d, THREAT_DEFENDED_EG
-    add r8d, r9d
-    test ecx, ecx
-    jnz .threat_apply_black
-    sub r15d, r10d
-    sub dword [rbp - 48], r8d
-    jmp .threat_done
-.threat_apply_black:
-    add r15d, r10d
-    add dword [rbp - 48], r8d
-.threat_done:
 
     ; DEBUG dump
     mov [eval_dbg_mg], r15d
