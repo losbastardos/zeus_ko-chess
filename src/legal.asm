@@ -266,6 +266,8 @@ compute_pin_mask:
 .cpm_have_king:
     bsf r14, rax
     lea rbx, [board]
+    lea rdi, [pin_df]
+    lea rsi, [pin_dr]
     xor r15d, r15d
 .cpm_dir:
     mov r8, r14
@@ -275,22 +277,19 @@ compute_pin_mask:
     mov r10, r14
     xor r13d, r13d
 .cpm_ray:
-    lea rax, [pin_df]
-    movsx rax, byte [rax + r15]
+    movsx rax, byte [rdi + r15]
     add r8, rax
     cmp r8, 0
     jl .cpm_next_dir
     cmp r8, 8
     jge .cpm_next_dir
-    lea rax, [pin_dr]
-    movsx rax, byte [rax + r15]
+    movsx rax, byte [rsi + r15]
     add r9, rax
     cmp r9, 0
     jl .cpm_next_dir
     cmp r9, 8
     jge .cpm_next_dir
-    lea rax, [pin_steps]
-    movsxd rcx, dword [rax + r15*4]
+    movsxd rcx, dword [pin_steps + r15*4]
     add r10, rcx
     movzx r11d, byte [rbx + r10]
     test r11d, r11d
