@@ -109,8 +109,16 @@ filter_legal_moves:
     push r14
     push r15
 
-    sub rsp, 16             ; [rsp] = from (pre castle kontrolu)
+    sub rsp, 16             ; [rsp] = from, [rsp+8] = pin maska
 
+    call compute_pin_mask
+    mov [rsp + 8], rax
+    movzx eax, byte [side]
+    call is_in_check
+    test eax, eax
+    jz .pins_ready
+    mov qword [rsp + 8], -1  ; v sachu vsetky tahy cez plnu kontrolu
+.pins_ready:
     xor rcx, rcx            ; index i
 .loop:
     movzx rdx, word [move_count]
@@ -120,6 +128,22 @@ filter_legal_moves:
     lea rsi, [move_list]
     movzx r12, word [rsi + rcx*2]
 
+    mov rax, r12
+    shr rax, 12
+    cmp eax, FLAG_ENPASSANT
+    jae .full_check
+    mov rax, r12
+    and eax, 0x3F
+    lea rdx, [board]
+    movzx edx, byte [rdx + rax]
+    and edx, PIECE_MASK
+    cmp edx, KING
+    je .full_check
+    bt qword [rsp + 8], rax
+    jc .full_check
+    inc rcx
+    jmp .loop
+.full_check:
     call filter_apply_move
     mov [rsp], rbx          ; uloz from
 
@@ -214,6 +238,101 @@ filter_legal_moves:
     pop rsi
     pop rdx
     pop rcx
+    pop rbx
+    ret
+
+; ============================================================
+; compute_pin_mask - maska vlastnych figuriek pinovanych na krala
+; Sken 8 lucov z krala; prva vlastna figura je kandidat, dalsia
+; nepriatelska musi byt slider prislusneho smeru alebo dama.
+; Vystup: rax = bit maska from policok; board/bitboardy sa nemenia.
+; ============================================================
+compute_pin_mask:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    xor r12d, r12d
+    movzx eax, byte [side]
+    imul eax, 6
+    lea rdx, [bb_pieces]
+    mov rax, [rdx + rax*8 + 5*8]
+    test rax, rax
+    jnz .cpm_have_king
+    mov r12, -1
+    jmp .cpm_done
+.cpm_have_king:
+    bsf r14, rax
+    lea rbx, [board]
+    xor r15d, r15d
+.cpm_dir:
+    mov r8, r14
+    and r8d, 7
+    mov r9, r14
+    shr r9, 3
+    mov r10, r14
+    xor r13d, r13d
+.cpm_ray:
+    lea rax, [pin_df]
+    movsx rax, byte [rax + r15]
+    add r8, rax
+    cmp r8, 0
+    jl .cpm_next_dir
+    cmp r8, 8
+    jge .cpm_next_dir
+    lea rax, [pin_dr]
+    movsx rax, byte [rax + r15]
+    add r9, rax
+    cmp r9, 0
+    jl .cpm_next_dir
+    cmp r9, 8
+    jge .cpm_next_dir
+    lea rax, [pin_steps]
+    movsxd rcx, dword [rax + r15*4]
+    add r10, rcx
+    movzx r11d, byte [rbx + r10]
+    test r11d, r11d
+    jz .cpm_ray
+    mov edx, r11d
+    and edx, 8
+    movzx eax, byte [side]
+    shl eax, 3
+    cmp edx, eax
+    jne .cpm_enemy
+    test r13, r13
+    jnz .cpm_next_dir
+    mov r13, 1
+    mov ecx, r10d
+    shl r13, cl
+    jmp .cpm_ray
+.cpm_enemy:
+    test r13, r13
+    jz .cpm_next_dir
+    and r11d, PIECE_MASK
+    cmp r11d, QUEEN
+    je .cpm_pin
+    cmp r15d, 4
+    jae .cpm_diag
+    cmp r11d, ROOK
+    jne .cpm_next_dir
+    jmp .cpm_pin
+.cpm_diag:
+    cmp r11d, BISHOP
+    jne .cpm_next_dir
+.cpm_pin:
+    or r12, r13
+.cpm_next_dir:
+    inc r15d
+    cmp r15d, 8
+    jl .cpm_dir
+.cpm_done:
+    mov rax, r12
+    pop r15
+    pop r14
+    pop r13
+    pop r12
     pop rbx
     ret
 
@@ -578,3 +697,9 @@ filter_unmake_move:
 .u_fin:
     pop rcx
     ret
+
+section .rodata
+pin_df:     db 1, 0, -1, 0, 1, -1, -1, 1
+pin_dr:     db 0, 1, 0, -1, 1, 1, -1, -1
+align 4
+pin_steps:  dd 1, 8, -1, -8, 9, 7, -9, -7
