@@ -90,15 +90,23 @@ bb_mask_own:
 
 ; ============================================================
 ; bb_emit_targets - prida vsetky tahy r12 -> bit v r15
-; Nici r13, r14 (flags=0), r15; add_move nici r13 (bit z r15).
+; Priamy store bez volania add_move; zachovava poradie aj cap 255.
 ; ============================================================
 bb_emit_targets:
     test r15, r15
     jz .done
+    movzx r14d, word [move_count]
+    cmp r14d, 255
+    jae .done
     bsf r13, r15
     btr r15, r13
-    xor r14d, r14d              ; FLAG_NORMAL
-    call add_move
+    mov rax, r12
+    shl r13, 6
+    or rax, r13
+    lea rsi, [move_list]
+    mov [rsi + r14*2], ax
+    inc r14d
+    mov [move_count], r14w
     jmp bb_emit_targets
 .done:
     ret
