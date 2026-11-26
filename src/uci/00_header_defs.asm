@@ -229,6 +229,13 @@ uci_info_evalstate_valid:  db " acc_valid=", 0
 uci_info_evalstate_match:  db " acc_match=", 0
 uci_info_evalstate_inc:    db " nnue_inc=", 0
 uci_info_evalstate_ref:    db " nnue_ref=", 0
+uci_info_acc3check_prefix: db "info string acc3check ready=", 0
+uci_info_acc3check_valid:  db " acc_valid=", 0
+uci_info_acc3check_match:  db " acc_match=", 0
+uci_info_acc3check_failrole: db " fail_role=", 0
+uci_info_acc3check_failidx:  db " fail_j=", 0
+uci_acc3check_failrole: resb 1
+uci_acc3check_failidx:  resb 1
 uci_str_0000:      db "0000"
 uci_log_bad_bm:    db "!! WARNING: bestmove nie je legalny tah - fallback na prvy legalny", 10
 uci_log_bad_bm_len equ $ - uci_log_bad_bm
@@ -329,6 +336,7 @@ extern nnue2_halfkp_collect
 extern nnue2_ready
 extern nnue_acc_valid
 extern nnue_acc_hash
+extern nnue3_acc_check, nnue3_acc_valid, nnue3_acc_hash, nnue3_ready
 extern key_nnue_file
 extern default_nnue_file
 extern uci_stop_flag, uci_ponder, uci_own_book, uci_hash_size, uci_move_overhead, uci_syzygy_probe_depth, uci_threads

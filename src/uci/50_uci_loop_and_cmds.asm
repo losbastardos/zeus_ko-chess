@@ -178,6 +178,14 @@ uci_loop:
     test rax, rax
     jnz .evalstate
 
+    ; 'acc3check' (non-standard helper: NNUE3 HalfKP acc bit-exakt check)
+    mov rdi, r12
+    mov rsi, rbx
+    lea rdx, [rel .str_acc3check]
+    call uci_str_eq
+    test rax, rax
+    jnz .acc3check
+
     ; 'evaldiff' (non-standard helper: static diferencial list-path vs scan-path)
     mov rdi, r12
     mov rsi, rbx
@@ -340,6 +348,50 @@ uci_loop:
     call uci_print_signed_number
 
 .evalstate_done:
+    mov rax, SYS_WRITE
+    mov rdi, STDOUT
+    mov rsi, msg_newline
+    mov rdx, 1
+    syscall
+    jmp .loop
+
+.acc3check:
+    lea rdi, [uci_info_acc3check_prefix]
+    call write_cstr
+    movzx rax, byte [nnue3_ready]
+    call print_number
+    lea rdi, [uci_info_acc3check_valid]
+    call write_cstr
+    movzx rax, byte [nnue3_acc_valid]
+    call print_number
+    lea rdi, [uci_info_acc3check_match]
+    call write_cstr
+    cmp byte [nnue3_ready], 1
+    jne .acc3check_skip
+    call nnue3_acc_check
+    test eax, eax
+    jnz .acc3check_fail
+    mov eax, 1
+    call print_number
+    jmp .acc3check_done
+.acc3check_fail:
+    mov [uci_acc3check_failrole], dl
+    mov [uci_acc3check_failidx], cl
+    xor eax, eax
+    call print_number
+    lea rdi, [uci_info_acc3check_failrole]
+    call write_cstr
+    movzx rax, byte [uci_acc3check_failrole]
+    call print_number
+    lea rdi, [uci_info_acc3check_failidx]
+    call write_cstr
+    movzx rax, byte [uci_acc3check_failidx]
+    call print_number
+    jmp .acc3check_done
+.acc3check_skip:
+    xor eax, eax
+    call print_number
+.acc3check_done:
     mov rax, SYS_WRITE
     mov rdi, STDOUT
     mov rsi, msg_newline
@@ -1618,6 +1670,7 @@ uci_loop:
 .str_list:    db "list", 0
 .str_eval:    db "eval", 0
 .str_evaldiff: db "evaldiff", 0
+.str_acc3check: db "acc3check", 0
 .str_evalstate: db "evalstate", 0
 .str_hashtest: db "hashtest", 0
 .str_nnuewalk: db "nnuewalk", 0
