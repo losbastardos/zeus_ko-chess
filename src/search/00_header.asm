@@ -154,6 +154,7 @@ section .bss
 undo_stack:     resb 64*UNDO_ENTRY_SIZE ; miesto pre 64 undo zaznamov
 undo_sp:        resq 1          ; offset (v bajtoch) do undo_stack
 nnue_delta_applied: resb 1      ; E10/F2: nnue2_move_delta(_inv) vratil 1
+nnue3_delta_applied: resb 1     ; E11: nnue3_move_delta(_inv) vratil 1
 pl_dirty:       resb 1          ; 1 = piece-list stav treba rebuildnut z board
 pl_lists:       resb PL_LISTS_SIZE ; [12][16] zoznamy stvorcov pre figury
 pl_counts:      resb PL_COUNTS_SIZE ; [12] pocty prvkov v zoznamoch
@@ -249,6 +250,7 @@ extern see
 extern compute_hash
 extern hash_delta_pieces, hash_delta_state
 extern nnue2_move_delta, nnue2_move_delta_inv, nnue_acc_hash
+extern nnue3_move_delta, nnue3_move_delta_inv, nnue3_acc_hash
 extern bb_occ
 extern tt_probe, tt_store, position_hash
 extern check_repetition

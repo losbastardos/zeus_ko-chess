@@ -234,8 +234,8 @@ uci_info_acc3check_valid:  db " acc_valid=", 0
 uci_info_acc3check_match:  db " acc_match=", 0
 uci_info_acc3check_failrole: db " fail_role=", 0
 uci_info_acc3check_failidx:  db " fail_j=", 0
-uci_acc3check_failrole: resb 1
-uci_acc3check_failidx:  resb 1
+uci_acc3check_failrole: db 0
+uci_acc3check_failidx:  db 0
 uci_str_0000:      db "0000"
 uci_log_bad_bm:    db "!! WARNING: bestmove nie je legalny tah - fallback na prvy legalny", 10
 uci_log_bad_bm_len equ $ - uci_log_bad_bm

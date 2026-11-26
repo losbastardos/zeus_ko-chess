@@ -526,6 +526,11 @@ make_move:
     call nnue2_move_delta
     mov [nnue_delta_applied], al
 
+    ; E11: NNUE3 HalfKP acc delta (rovnaky kontrakt ako nnue2)
+    mov rax, r15
+    call nnue3_move_delta
+    mov [nnue3_delta_applied], al
+
     ; E10/F2: hash delta — XOR out stare stavove kluce (side/castle/EP sa
     ; zmeni az v update_position_state)
     call hash_delta_state
@@ -544,6 +549,12 @@ make_move:
     mov rax, [position_hash]
     mov [nnue_acc_hash], rax
 .acc_sync_done:
+    ; E11: NNUE3 acc_hash sync (rovnaky kontrakt)
+    cmp byte [nnue3_delta_applied], 0
+    je .acc3_sync_done
+    mov rax, [position_hash]
+    mov [nnue3_acc_hash], rax
+.acc3_sync_done:
 
     ; move_stack[ply] = tah (countermove heuristic; null ply nuluje negamax)
     mov rcx, [search_ply]
@@ -636,6 +647,10 @@ unmake_move:
     mov eax, r14d
     call nnue2_move_delta_inv
     mov [nnue_delta_applied], al
+    ; E11: NNUE3 inverzna delta
+    mov eax, r14d
+    call nnue3_move_delta_inv
+    mov [nnue3_delta_applied], al
     mov eax, r14d
     call hash_delta_pieces      ; XOR figurkovych klucov (samoinverzne)
     pop rax
@@ -744,6 +759,12 @@ unmake_move:
     mov rax, [position_hash]
     mov [nnue_acc_hash], rax
 .acc_sync_done:
+    ; E11: NNUE3 acc_hash sync (rovnaky kontrakt)
+    cmp byte [nnue3_delta_applied], 0
+    je .acc3_sync_done
+    mov rax, [position_hash]
+    mov [nnue3_acc_hash], rax
+.acc3_sync_done:
 %if ENABLE_PL_INFRA = 1
     ; scoped restore piece-list stavu z undo snapshotu
     lea rsi, [undo_stack]
