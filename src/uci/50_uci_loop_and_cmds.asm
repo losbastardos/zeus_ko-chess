@@ -362,7 +362,19 @@ uci_loop:
     call print_number
     lea rdi, [uci_info_acc3check_valid]
     call write_cstr
-    movzx rax, byte [nnue3_acc_valid]
+    ; lazy acc: vypis pstate[aktualny ply] (0=stale, 1=computed)
+    xor eax, eax
+    cmp byte [nnue3_ready], 1
+    jne .acc3check_validp
+    mov rcx, [undo_sp]
+    shr rcx, 8
+    cmp rcx, 63
+    jbe .acc3check_pok
+    mov rcx, 63
+.acc3check_pok:
+    lea rdx, [nnue3_pstate]
+    movzx eax, byte [rdx + rcx]
+.acc3check_validp:
     call print_number
     lea rdi, [uci_info_acc3check_match]
     call write_cstr

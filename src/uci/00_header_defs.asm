@@ -336,7 +336,8 @@ extern nnue2_halfkp_collect
 extern nnue2_ready
 extern nnue_acc_valid
 extern nnue_acc_hash
-extern nnue3_acc_check, nnue3_acc_valid, nnue3_acc_hash, nnue3_ready
+extern nnue3_acc_check, nnue3_epoch, nnue3_pstate, nnue3_ready
+extern undo_sp, undo_stack
 extern key_nnue_file
 extern default_nnue_file
 extern uci_stop_flag, uci_ponder, uci_own_book, uci_hash_size, uci_move_overhead, uci_syzygy_probe_depth, uci_threads
