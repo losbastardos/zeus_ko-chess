@@ -52,6 +52,7 @@ global pos_magics_validate
 extern board
 extern side
 extern promo_pieces
+extern nnue3_epoch
 
 ; ============================================================
 ; pos_bb_init - prelozi board[64] do bitboardov (plny re-sync)
@@ -113,6 +114,7 @@ pos_bb_init:
 ; Vystup: bb_pieces/bb_side/bb_occ zosynchronizovane z board
 ; ============================================================
 pos_sync_from_board:
+    inc qword [nnue3_epoch]      ; lazy NNUE3 acc: full resync = invalidacia
     jmp pos_bb_init
 
 ; ============================================================

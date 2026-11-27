@@ -19,6 +19,7 @@ extern board, side, move_buf, move_list, move_count
 extern promo_pieces, moved_piece, captured_piece
 extern pos_sync_move_delta
 extern pl_dirty
+extern nnue3_epoch
 
 ; ============================================================
 ; parse_user_move - prevedie move_buf[0..3] na from | (to << 6)
@@ -93,6 +94,7 @@ find_move:
 ; ============================================================
 apply_move:
     mov byte [pl_dirty], 1
+    inc qword [nnue3_epoch]      ; lazy NNUE3 acc: board zmena mimo search
     jmp apply_move_impl
 
 ; ============================================================

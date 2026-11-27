@@ -41,6 +41,7 @@ uci_opt_syzygy:  db "option name SyzygyPath type string default <empty>", 10, 0
 uci_opt_syzygy_depth: db "option name SyzygyProbeDepth type spin default 1 min 0 max 64", 10, 0
 uci_opt_overhead: db "option name MoveOverhead type spin default 100 min 0 max 10000", 10, 0
 uci_opt_evalmode: db "option name EvalMode type spin default 0 min 0 max 2", 10, 0
+uci_opt_nnuefile: db "option name NnueFile type string default <empty>", 10, 0
 uci_opt_threads: db "option name Threads type spin default 1 min 1 max 8", 10, 0
 
 uci_ready:
@@ -229,6 +230,13 @@ uci_info_evalstate_valid:  db " acc_valid=", 0
 uci_info_evalstate_match:  db " acc_match=", 0
 uci_info_evalstate_inc:    db " nnue_inc=", 0
 uci_info_evalstate_ref:    db " nnue_ref=", 0
+uci_info_acc3check_prefix: db "info string acc3check ready=", 0
+uci_info_acc3check_valid:  db " acc_valid=", 0
+uci_info_acc3check_match:  db " acc_match=", 0
+uci_info_acc3check_failrole: db " fail_role=", 0
+uci_info_acc3check_failidx:  db " fail_j=", 0
+uci_acc3check_failrole: db 0
+uci_acc3check_failidx:  db 0
 uci_str_0000:      db "0000"
 uci_log_bad_bm:    db "!! WARNING: bestmove nie je legalny tah - fallback na prvy legalny", 10
 uci_log_bad_bm_len equ $ - uci_log_bad_bm
@@ -251,6 +259,8 @@ input_pollfd:   resd 2    ; pollfd: dd fd, dw events, dw revents
 uci_iter_start: resq 1    ; mode 2: start aktuálnej ID iterácie (ms)
 uci_iter_dur:   resq 1    ; mode 2: trvanie poslednej dokončenej iterácie (ms)
 uci_move_source: resb 1   ; 0=search, 1=book
+uci_nnue_file:  resb 256  ; NnueFile option override (null-terminated)
+uci_nnue_file_len: resq 1 ; 0 = pouzi nnue_file z chess.ini
 uci_last_iter_move: resd 1 ; posledny tah vrateny search_best_move v ID smycke
 tm_stability:   resd 1    ; mode 2: pocet po sebe iducich ID iteracii s rovnakym best move
 uci_eval_white_tmp: resd 1
@@ -329,6 +339,8 @@ extern nnue2_halfkp_collect
 extern nnue2_ready
 extern nnue_acc_valid
 extern nnue_acc_hash
+extern nnue3_acc_check, nnue3_epoch, nnue3_pstate, nnue3_ready
+extern undo_sp, undo_stack
 extern key_nnue_file
 extern default_nnue_file
 extern uci_stop_flag, uci_ponder, uci_own_book, uci_hash_size, uci_move_overhead, uci_syzygy_probe_depth, uci_threads

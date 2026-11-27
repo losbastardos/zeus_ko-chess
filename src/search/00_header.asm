@@ -224,6 +224,7 @@ section .text
 global make_move, unmake_move, quiescence, negamax, search_best_move, perft
 global pl_rebuild_from_board
 global pl_dirty
+global undo_sp, undo_stack
 global pl_lists, pl_counts
 global asp_alpha, asp_beta, asp_delta, asp_use, asp_retry
 global root_trace_count, root_trace_moves, root_trace_scores
@@ -249,6 +250,7 @@ extern see
 extern compute_hash
 extern hash_delta_pieces, hash_delta_state
 extern nnue2_move_delta, nnue2_move_delta_inv, nnue_acc_hash
+extern nnue3_pstate
 extern bb_occ
 extern tt_probe, tt_store, position_hash
 extern check_repetition

@@ -646,6 +646,13 @@ uci_setoption:
 
     mov rdi, r13
     mov rsi, r14
+    lea rdx, [rel .str_nnuefile]
+    call uci_str_eq
+    test rax, rax
+    jnz .opt_nnuefile
+
+    mov rdi, r13
+    mov rsi, r14
     lea rdx, [rel .str_threads]
     call uci_str_eq
     test rax, rax
@@ -819,6 +826,49 @@ uci_setoption:
     mov [uci_move_overhead], eax
     jmp .done
 
+.opt_nnuefile:
+    ; NnueFile: cesta k sieti az do konca riadku (trim whitespace);
+    ; prazdna hodnota = zrus override (pouzi nnue_file z chess.ini)
+    mov rcx, [move_buf_len]
+    cmp r15, rcx
+    jae .nnuefile_clear
+    sub rcx, r15
+.nnuefile_trim:
+    test rcx, rcx
+    jz .nnuefile_clear
+    movzx eax, byte [move_buf + r15 + rcx - 1]
+    cmp al, ' '
+    je .nnuefile_dec
+    cmp al, 9
+    je .nnuefile_dec
+    cmp al, 10
+    je .nnuefile_dec
+    cmp al, 13
+    je .nnuefile_dec
+    jmp .nnuefile_copy
+.nnuefile_dec:
+    dec rcx
+    jmp .nnuefile_trim
+.nnuefile_copy:
+    cmp rcx, 255
+    jbe .nnuefile_len_ok
+    mov rcx, 255
+.nnuefile_len_ok:
+    lea rdi, [uci_nnue_file]
+    lea rsi, [move_buf]
+    add rsi, r15
+    push rcx
+    rep movsb
+    pop rcx
+    mov byte [rdi], 0
+    mov [uci_nnue_file_len], rcx
+    jmp .done
+.nnuefile_clear:
+    lea rdi, [uci_nnue_file]
+    mov byte [rdi], 0
+    mov qword [uci_nnue_file_len], 0
+    jmp .done
+
 .opt_evalmode:
     mov rdi, r15
     mov rsi, rbx
@@ -834,11 +884,9 @@ uci_setoption:
     mov [eval_mode], al
     cmp al, 0
     je .done
-    ; Runtime prepnutie eval modu: nacitaj model z rovnakej konfiguracie
-    ; ako pri starte (nnue_file v chess.ini, fallback default_nnue_file).
-    lea rdi, [key_nnue_file]
-    lea rsi, [default_nnue_file]
-    call config_get
+    ; Runtime prepnutie eval modu: nacitaj model — preferuj NnueFile
+    ; override, inak nnue_file z chess.ini (fallback default_nnue_file).
+    call .evalmode_get_path
     mov rdi, rax
     cmp byte [eval_mode], 2
     je .evalmode_load_v2
@@ -849,9 +897,7 @@ uci_setoption:
     test eax, eax
     jz .evalmode_load_done
     ; nnue3_load clobbruje rdi (fd), obnov cestu pre fallback v2
-    lea rdi, [key_nnue_file]
-    lea rsi, [default_nnue_file]
-    call config_get
+    call .evalmode_get_path
     mov rdi, rax
     call nnue2_load              ; fallback v2
 .evalmode_load_done:
@@ -866,7 +912,27 @@ uci_setoption:
 
 .evalmode_load_fail:
     mov byte [eval_mode], 0
+    ; varovanie do UCI logu — tiche classic fallbacky kazili SPRT verdikty
+    lea rdi, [.str_evalmode_fail]
+    call write_cstr
+    mov rax, SYS_WRITE
+    mov rdi, STDOUT
+    mov rsi, msg_newline
+    mov rdx, 1
+    syscall
     jmp .done
+
+; pomocnik: rax = cesta k sieti (NnueFile override alebo ini/default)
+.evalmode_get_path:
+    cmp qword [uci_nnue_file_len], 0
+    je .evalmode_path_ini
+    lea rax, [uci_nnue_file]
+    ret
+.evalmode_path_ini:
+    lea rdi, [key_nnue_file]
+    lea rsi, [default_nnue_file]
+    call config_get
+    ret
 
 .opt_threads:
     mov rdi, r15
@@ -899,6 +965,8 @@ uci_setoption:
 .str_syzygyprobedepth: db "SyzygyProbeDepth", 0
 .str_moveoverhead: db "MoveOverhead", 0
 .str_evalmode: db "EvalMode", 0
+.str_nnuefile: db "NnueFile", 0
+.str_evalmode_fail: db "info string evalmode: nnue load failed, fallback classic", 0
 .str_threads: db "Threads", 0
 .str_true:     db "true", 0
 .str_false:    db "false", 0

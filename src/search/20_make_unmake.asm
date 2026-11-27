@@ -526,6 +526,17 @@ make_move:
     call nnue2_move_delta
     mov [nnue_delta_applied], al
 
+    ; E11: lazy per-ply acc — oznac child slot (ply+1) ako stale;
+    ; delta sa aplikuje az pri evalu (nnue3_ensure)
+    mov rcx, [undo_sp]
+    shr rcx, 8
+    inc rcx
+    cmp rcx, 64
+    jae .acc3_stale_done
+    lea rdx, [nnue3_pstate]
+    mov byte [rdx + rcx], 0
+.acc3_stale_done:
+
     ; E10/F2: hash delta — XOR out stare stavove kluce (side/castle/EP sa
     ; zmeni az v update_position_state)
     call hash_delta_state
@@ -544,6 +555,7 @@ make_move:
     mov rax, [position_hash]
     mov [nnue_acc_hash], rax
 .acc_sync_done:
+    ; E11: lazy per-ply acc — ziadny hash sync (validita cez epoch/pstate)
 
     ; move_stack[ply] = tah (countermove heuristic; null ply nuluje negamax)
     mov rcx, [search_ply]
@@ -636,6 +648,7 @@ unmake_move:
     mov eax, r14d
     call nnue2_move_delta_inv
     mov [nnue_delta_applied], al
+    ; E11: lazy per-ply acc — unmake nic nerobi (parent slot ostava platny)
     mov eax, r14d
     call hash_delta_pieces      ; XOR figurkovych klucov (samoinverzne)
     pop rax
@@ -744,6 +757,7 @@ unmake_move:
     mov rax, [position_hash]
     mov [nnue_acc_hash], rax
 .acc_sync_done:
+    ; E11: lazy per-ply acc — ziadny hash sync (validita cez epoch/pstate)
 %if ENABLE_PL_INFRA = 1
     ; scoped restore piece-list stavu z undo snapshotu
     lea rsi, [undo_stack]
