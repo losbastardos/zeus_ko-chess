@@ -41,6 +41,7 @@ uci_opt_syzygy:  db "option name SyzygyPath type string default <empty>", 10, 0
 uci_opt_syzygy_depth: db "option name SyzygyProbeDepth type spin default 1 min 0 max 64", 10, 0
 uci_opt_overhead: db "option name MoveOverhead type spin default 100 min 0 max 10000", 10, 0
 uci_opt_evalmode: db "option name EvalMode type spin default 0 min 0 max 2", 10, 0
+uci_opt_nnuefile: db "option name NnueFile type string default <empty>", 10, 0
 uci_opt_threads: db "option name Threads type spin default 1 min 1 max 8", 10, 0
 
 uci_ready:
@@ -258,6 +259,8 @@ input_pollfd:   resd 2    ; pollfd: dd fd, dw events, dw revents
 uci_iter_start: resq 1    ; mode 2: start aktuálnej ID iterácie (ms)
 uci_iter_dur:   resq 1    ; mode 2: trvanie poslednej dokončenej iterácie (ms)
 uci_move_source: resb 1   ; 0=search, 1=book
+uci_nnue_file:  resb 256  ; NnueFile option override (null-terminated)
+uci_nnue_file_len: resq 1 ; 0 = pouzi nnue_file z chess.ini
 uci_last_iter_move: resd 1 ; posledny tah vrateny search_best_move v ID smycke
 tm_stability:   resd 1    ; mode 2: pocet po sebe iducich ID iteracii s rovnakym best move
 uci_eval_white_tmp: resd 1

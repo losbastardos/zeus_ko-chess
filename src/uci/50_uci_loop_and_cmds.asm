@@ -1178,6 +1178,8 @@ uci_loop:
     call write_cstr
     lea rdi, [uci_opt_evalmode]
     call write_cstr
+    lea rdi, [uci_opt_nnuefile]
+    call write_cstr
     lea rdi, [uci_opt_threads]
     call write_cstr
     lea rdi, [uci_ok]
