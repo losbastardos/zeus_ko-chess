@@ -22,6 +22,10 @@ def main() -> int:
     p.add_argument("pgn")
     p.add_argument("out")
     p.add_argument("--skip-plies", type=int, default=10)
+    p.add_argument("--stride", type=int, default=1,
+                   help="zapisuj kazdu N-tu poziciu (dekorrelacia)")
+    p.add_argument("--min-elo", type=int, default=0,
+                   help="obaja hraci musia mat Elo >= N (chybajuce Elo = preskoc)")
     args = p.parse_args()
 
     out = open(args.out, "w", newline="")
@@ -44,9 +48,17 @@ def main() -> int:
                 r = 0.5
             else:
                 continue
+            if args.min_elo > 0:
+                try:
+                    we = int(game.headers.get("WhiteElo", "0"))
+                    be = int(game.headers.get("BlackElo", "0"))
+                except ValueError:
+                    continue
+                if we < args.min_elo or be < args.min_elo:
+                    continue
             board = game.board()
             for ply, move in enumerate(game.mainline_moves()):
-                if ply >= args.skip_plies:
+                if ply >= args.skip_plies and (ply - args.skip_plies) % args.stride == 0:
                     w.writerow([board.fen(), f"{r:.1f}", ply, g, "pgn2csv"])
                     n += 1
                 board.push(move)
