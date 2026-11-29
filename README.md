@@ -67,11 +67,19 @@ cutechess-cli \
   -rounds 100 -games 2 -sprt elo0=0 elo1=8 alpha=0.05 beta=0.05
 ```
 
-## Strength & methodology
+## Strength & speed
+
+Measured on the `v0.1.0` static build, single thread, TC 10+0.1:
+
+- **Speed:** ~720k NPS classical eval (bench depth 13, Intel i5-3450);
+  ~87k NPS with the experimental H512 NNUE (lazy incremental accumulator).
+- **Strength:** ~2600-2700 Elo on the Stockfish `UCI_Elo` scale
+  (100 games each: +308 vs SF-2200 [84-13-3], +100 ± 72 vs SF-2600 [64-36],
+  LOS 99.7 %). Far below Arasan 26 (~3350+): 0-3.5 % in gauntlets.
 
 Every strength-affecting change is validated with **SPRT** (sequential
 probability ratio test, Fishtest-style) and a fixed strength gate — no merge
-without a passing verdict. Current status: classical eval is the strongest
+without a passing verdict. Classical eval is currently the strongest
 configuration; NNUE nets are being trained from master-game outcomes
 (LumbrasGigaBase) and self-play data, with the first near-parity results.
 

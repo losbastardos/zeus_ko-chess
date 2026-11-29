@@ -68,13 +68,21 @@ cutechess-cli \
   -rounds 100 -games 2 -sprt elo0=0 elo1=8 alpha=0.05 beta=0.05
 ```
 
-## Sila a metodika
+## Sila a rýchlosť
+
+Merané na statickom builde `v0.1.0`, 1 vlákno, TC 10+0.1:
+
+- **Rýchlosť:** ~720k NPS klasický eval (bench depth 13, Intel i5-3450);
+  ~87k NPS s experimentálnym H512 NNUE (lazy inkrementálny akumulátor).
+- **Sila:** ~2600-2700 Elo na škále Stockfish `UCI_Elo` (po 100 hrách:
+  +308 vs SF-2200 [84-13-3], +100 ± 72 vs SF-2600 [64-36], LOS 99.7 %).
+  Výrazne pod Arasanom 26 (~3350+): 0-3.5 % v gauntletoch.
 
 Každá zmena ovplyvňujúca silu sa validuje cez **SPRT** (sequential probability
 ratio test, Fishtest štýl) a fixnú strength gate — žiadny merge bez verdiktu.
-Aktuálny stav: najsilnejšia konfigurácia je klasický eval; NNUE siete sa
-trénujú z výsledkov majstrovských partí (LumbrasGigaBase) a self-play dát,
-prvé výsledky sú blízko parity.
+Najsilnejšia konfigurácia je klasický eval; NNUE siete sa trénujú z výsledkov
+majstrovských partí (LumbrasGigaBase) a self-play dát, prvé výsledky sú blízko
+parity.
 
 ## Screenshoty
 
