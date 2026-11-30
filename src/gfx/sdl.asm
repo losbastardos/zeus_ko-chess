@@ -88,6 +88,11 @@ global sdl_gfx_init, sdl_gfx_close, sdl_gfx_run, sdl_gfx_refresh
 
 extern config_get, parse_int
 extern generate_all_moves, parse_user_move, find_move, apply_move, update_position_state, compute_hash, record_hash
+extern filter_legal_moves, move_list, move_count
+extern gfx_cursor_sq, gfx_legal_mask
+extern halfmove, is_in_check, check_repetition
+extern msg_draw_50, msg_draw_50_len, msg_draw_rep, msg_draw_rep_len
+extern msg_checkmate, msg_checkmate_len, msg_stalemate, msg_stalemate_len
 extern print_move, print_newline, print_number
 extern search_best_move, book_lookup
 
@@ -126,6 +131,15 @@ SDL_PRESSED            equ 1
 
 SDLK_ESCAPE            equ 0x1B
 SDLK_q                 equ 0x71
+SDLK_RETURN            equ 0x0D
+SDLK_LEFT              equ 0x40000050
+SDLK_RIGHT             equ 0x4000004F
+SDLK_UP                equ 0x40000052
+SDLK_DOWN              equ 0x40000051
+SDLK_w                 equ 0x77
+SDLK_a                 equ 0x61
+SDLK_s                 equ 0x73
+SDLK_d                 equ 0x64
 
 ; Makro pre volania SDL s 16-bajtovym zarovnanim zasobnika
 ; Pouziva r15 na ulozenie korekcie, lebo r11 je caller-saved
@@ -454,6 +468,8 @@ sdl_gfx_init:
     push r12
 
     mov byte [gfx_highlight_sq], 255
+    mov byte [gfx_cursor_sq], 255
+    mov qword [gfx_legal_mask], 0
 
     ; assets path
     lea rdi, [key_assets]
@@ -631,6 +647,33 @@ screen_to_board:
     ret
 
 ; ============================================================
+; draw_rect_fill - vyplni obdlznik
+; Vstup: r8d=x, r9d=y, r10d=w, r11d=h, ebx=farba, rdi=surface
+; ============================================================
+draw_rect_fill:
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    sub rsp, 16
+
+    mov dword [rsp], r8d       ; x
+    mov dword [rsp+4], r9d     ; y
+    mov dword [rsp+8], r10d    ; w
+    mov dword [rsp+12], r11d   ; h
+
+    mov rsi, rsp
+    mov rdx, rbx
+    sdl_call SDL_FillRect
+
+    add rsp, 16
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    ret
+
+; ============================================================
 ; draw_square - vyplni jedno policko
 ; Vstup: r12=x, r13=y, r14=size, ebx=farba, rdi=surface
 ; ============================================================
@@ -800,6 +843,90 @@ gfx_draw_board:
     pop r15               ; obnov surface pointer
 
 .draw_done:
+    ; obnov square/x/y/velkost — SDL blit v draw_piece_sdl clobbruje r11-r14
+    mov r14d, [square_size]
+    mov r12, [rsp + 8]           ; row
+    mov r13, [rsp]               ; col
+    call screen_to_board         ; eax = square
+    mov r11d, eax
+    mov rax, [rsp]               ; col
+    imul eax, r14d
+    mov r12d, eax                ; x
+    mov rax, [rsp + 8]           ; row
+    imul eax, r14d
+    mov r13d, eax                ; y
+    ; legal dot: bodka v strede policka, ak je cielom vybranej figury
+    push r11
+    mov rax, [gfx_legal_mask]
+    bt rax, r11
+    jnc .no_dot
+    mov r10d, r14d
+    shr r10d, 2                  ; velkost bodky = size/4
+    mov r8d, r14d
+    sub r8d, r10d
+    shr r8d, 1
+    add r8d, r12d                ; x centrovanе
+    mov r9d, r14d
+    sub r9d, r10d
+    shr r9d, 1
+    add r9d, r13d                ; y centrovanе
+    mov r11d, r10d
+    mov ebx, 0x1B5E1B            ; tmavozelena bodka
+    mov rdi, r15
+    call draw_rect_fill
+.no_dot:
+    pop r11
+    ; kurzor klavesnice: zeleny ramec okolo policka
+    push r11
+    cmp r11b, [gfx_cursor_sq]
+    jne .no_cursor
+    mov esi, r14d
+    shr esi, 4                   ; hrubka = max(2, size/16)
+    cmp esi, 2
+    jge .th_ok
+    mov esi, 2
+.th_ok:
+    mov ebx, 0x00C800            ; jasnozeleny ramec
+    ; top
+    mov r8d, r12d
+    mov r9d, r13d
+    mov r10d, r14d
+    mov r11d, esi
+    mov rdi, r15
+    call draw_rect_fill
+    ; bottom
+    mov r8d, r12d
+    mov r9d, r13d
+    add r9d, r14d
+    sub r9d, esi
+    mov r10d, r14d
+    mov r11d, esi
+    mov rdi, r15
+    call draw_rect_fill
+    ; left
+    mov r8d, r12d
+    mov r9d, r13d
+    add r9d, esi
+    mov r10d, esi
+    mov r11d, r14d
+    sub r11d, esi
+    sub r11d, esi
+    mov rdi, r15
+    call draw_rect_fill
+    ; right
+    mov r8d, r12d
+    add r8d, r14d
+    sub r8d, esi
+    mov r9d, r13d
+    add r9d, esi
+    mov r10d, esi
+    mov r11d, r14d
+    sub r11d, esi
+    sub r11d, esi
+    mov rdi, r15
+    call draw_rect_fill
+.no_cursor:
+    pop r11
     pop r13
     pop r12
     inc r13
@@ -1027,9 +1154,135 @@ sdl_get_click:
 .key:
     mov eax, [rsp + 20]   ; keysym.sym
     cmp eax, SDLK_ESCAPE
-    je .return
+    je .esc
     cmp eax, SDLK_q
     je .return
+    cmp eax, SDLK_RETURN
+    je .enter
+    cmp eax, SDLK_LEFT
+    je .cur_left
+    cmp eax, SDLK_a
+    je .cur_left
+    cmp eax, SDLK_RIGHT
+    je .cur_right
+    cmp eax, SDLK_d
+    je .cur_right
+    cmp eax, SDLK_UP
+    je .cur_up
+    cmp eax, SDLK_w
+    je .cur_up
+    cmp eax, SDLK_DOWN
+    je .cur_down
+    cmp eax, SDLK_s
+    je .cur_down
+    jmp .loop
+
+.esc:
+    ; ak je vybrata figura, ESC ju zrusi; inak odchod
+    cmp byte [gfx_highlight_sq], 255
+    je .return
+    mov byte [gfx_highlight_sq], 255
+    mov qword [gfx_legal_mask], 0
+    call sdl_gfx_refresh
+    jmp .loop
+
+.enter:
+    ; Enter = klik na policko kurzora (stred policka, so zohladnenim flip)
+    movzx ecx, byte [gfx_cursor_sq]
+    cmp ecx, 255
+    je .loop
+    mov eax, ecx
+    and eax, 7                 ; file
+    mov edx, ecx
+    shr edx, 3                 ; rank
+    cmp byte [board_flip], 0
+    jne .enter_flip
+    mov r8d, eax               ; col = file
+    mov r9d, 7
+    sub r9d, edx               ; row = 7 - rank
+    jmp .enter_coords
+.enter_flip:
+    mov r8d, 7
+    sub r8d, eax               ; col = 7 - file
+    mov r9d, edx               ; row = rank
+.enter_coords:
+    imul r8d, [square_size]
+    imul r9d, [square_size]
+    mov r10d, [square_size]
+    shr r10d, 1
+    add r8d, r10d              ; x = stred
+    add r9d, r10d              ; y = stred
+    mov rax, r8
+    mov rbx, r9
+    jmp .done
+
+.cur_up:
+    call cursor_ensure
+    mov ecx, eax
+    shr ecx, 3
+    cmp byte [board_flip], 0
+    jne .up_flip
+    cmp ecx, 7
+    jae .loop
+    add eax, 8
+    jmp .cur_store
+.up_flip:
+    test ecx, ecx
+    jz .loop
+    sub eax, 8
+    jmp .cur_store
+
+.cur_down:
+    call cursor_ensure
+    mov ecx, eax
+    shr ecx, 3
+    cmp byte [board_flip], 0
+    jne .down_flip
+    test ecx, ecx
+    jz .loop
+    sub eax, 8
+    jmp .cur_store
+.down_flip:
+    cmp ecx, 7
+    jae .loop
+    add eax, 8
+    jmp .cur_store
+
+.cur_left:
+    call cursor_ensure
+    mov ecx, eax
+    and ecx, 7
+    cmp byte [board_flip], 0
+    jne .left_flip
+    test ecx, ecx
+    jz .loop
+    dec eax
+    jmp .cur_store
+.left_flip:
+    cmp ecx, 7
+    jae .loop
+    inc eax
+    jmp .cur_store
+
+.cur_right:
+    call cursor_ensure
+    mov ecx, eax
+    and ecx, 7
+    cmp byte [board_flip], 0
+    jne .right_flip
+    cmp ecx, 7
+    jae .loop
+    inc eax
+    jmp .cur_store
+.right_flip:
+    test ecx, ecx
+    jz .loop
+    dec eax
+    jmp .cur_store
+
+.cur_store:
+    mov [gfx_cursor_sq], al
+    call sdl_gfx_refresh
     jmp .loop
 
 .return:
@@ -1041,6 +1294,51 @@ sdl_get_click:
     pop r14
     pop r13
     pop r12
+    ret
+
+; ============================================================
+; cursor_ensure - vystup: eax = kurzor sq (init e2=12 ak skryty)
+; ============================================================
+cursor_ensure:
+    movzx eax, byte [gfx_cursor_sq]
+    cmp eax, 255
+    jne .ok
+    mov eax, 12                ; e2
+.ok:
+    ret
+
+; ============================================================
+; build_legal_mask - maska legalnych cielov z pola r14d
+; Vystup: [gfx_legal_mask] (bit na cielovom policku)
+; ============================================================
+build_legal_mask:
+    push rbx
+    push r12
+    push r13
+    mov qword [gfx_legal_mask], 0
+    call generate_all_moves
+    call filter_legal_moves
+    lea rbx, [move_list]
+    movzx r12d, word [move_count]
+    xor r13d, r13d
+.loop:
+    cmp r13d, r12d
+    jae .done
+    movzx eax, word [rbx + r13*2]
+    mov ecx, eax
+    and ecx, 0x3F
+    cmp ecx, r14d
+    jne .next
+    shr eax, 6
+    and eax, 0x3F
+    bts [gfx_legal_mask], rax
+.next:
+    inc r13d
+    jmp .loop
+.done:
+    pop r13
+    pop r12
+    pop rbx
     ret
 
 ; ============================================================
@@ -1068,6 +1366,7 @@ sdl_human_turn:
 
 .wait_source:
     mov byte [gfx_highlight_sq], 255
+    mov qword [gfx_legal_mask], 0
 .first_click:
     call sdl_get_click
     cmp rax, -1
@@ -1099,6 +1398,7 @@ sdl_human_turn:
     call sdl_debug_num
 .no_src_log:
     mov [gfx_highlight_sq], r14b
+    call build_legal_mask
     call sdl_gfx_refresh
 
 .second_click:
@@ -1124,6 +1424,7 @@ sdl_human_turn:
     jne .second_target_ok
     mov r14d, r15d
     mov [gfx_highlight_sq], r14b
+    call build_legal_mask
     call sdl_gfx_refresh
     jmp .second_click
 
@@ -1138,6 +1439,7 @@ sdl_human_turn:
 .no_dst_log:
 
     mov byte [gfx_highlight_sq], 255
+    mov qword [gfx_legal_mask], 0
     call sdl_gfx_refresh
 
     ; build move
@@ -1244,6 +1546,44 @@ sdl_gfx_run:
     call print_msg
 
 .loop:
+    ; kontrola konca hry (rovnaka logika ako textovy mod)
+    cmp byte [halfmove], 100
+    jae .draw50
+    call check_repetition
+    test rax, rax
+    jnz .drawrep
+    call generate_all_moves
+    movzx rax, word [move_count]
+    test rax, rax
+    jz .nomoves
+    jmp .continue
+
+.draw50:
+    mov rdi, msg_draw_50
+    mov rsi, msg_draw_50_len
+    call print_msg
+    jmp .done
+.drawrep:
+    mov rdi, msg_draw_rep
+    mov rsi, msg_draw_rep_len
+    call print_msg
+    jmp .done
+.nomoves:
+    movzx rax, byte [side]
+    call is_in_check
+    test rax, rax
+    jz .stale
+    mov rdi, msg_checkmate
+    mov rsi, msg_checkmate_len
+    call print_msg
+    jmp .done
+.stale:
+    mov rdi, msg_stalemate
+    mov rsi, msg_stalemate_len
+    call print_msg
+    jmp .done
+
+.continue:
     call sdl_gfx_refresh
 
     ; rovnaka logika ako v text mode: engine hra podla engine_side

@@ -515,6 +515,7 @@ global gfx_mode, gfx_initialized, fb_ptr, fb_size, fb_width, fb_height
 global fb_bpp, fb_stride, fb_bytes, square_size, board_offset_x, board_offset_y
 global light_col, dark_col, highlight_col, bg_col, assets_path, mouse_device, debug
 global mouse_fd, mouse_x, mouse_y, mouse_btn_left, gfx_highlight_sq
+global gfx_cursor_sq, gfx_legal_mask
 global bmp_ptrs, bmp_sizes, bmp_widths, bmp_heights, gfx_fb_fd
 global gfx_active_backend
 
@@ -713,6 +714,8 @@ mouse_x:         resd 1
 mouse_y:         resd 1
 mouse_btn_left:  resb 1
 gfx_highlight_sq: resb 1
+gfx_cursor_sq:   resb 1        ; kurzor klavesnice (255 = skryty)
+gfx_legal_mask:  resq 1        ; bitova maska legalnych cielov vybranej figury
 debug:           resb 1
 bmp_ptrs:        resq 12
 bmp_sizes:       resq 12
