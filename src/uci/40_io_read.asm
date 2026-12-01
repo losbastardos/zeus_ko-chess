@@ -12,6 +12,10 @@ uci_parse_int:
     ja .error
     imul rax, 10
     add rax, rbx
+    cmp rax, 100000000      ; saturacia proti preteceniu
+    jle .in_range
+    mov rax, 100000000
+.in_range:
     inc rcx
     jmp .loop
 .error:

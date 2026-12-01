@@ -615,6 +615,23 @@ tb_pairs_prepare_pawn_override:
     cmp [tb_dec_override_data], r13
     jae .fail
 
+    ; base+size nesmie presiahnut map_end
+    mov rax, [tb_dec_override_indextable]
+    lea rcx, [tb_dec_slot_size0]
+    add rax, [rcx + r15*8]
+    cmp rax, r13
+    ja .fail
+    mov rax, [tb_dec_override_sizetable]
+    lea rcx, [tb_dec_slot_size1]
+    add rax, [rcx + r15*8]
+    cmp rax, r13
+    ja .fail
+    mov rax, [tb_dec_override_data]
+    lea rcx, [tb_dec_slot_size2]
+    add rax, [rcx + r15*8]
+    cmp rax, r13
+    ja .fail
+
     mov byte [tb_dec_override_ptrs], 1
     mov eax, 1
     jmp .done

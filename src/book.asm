@@ -193,15 +193,19 @@ book_load_all:
     jmp .next_file
 
 .copy_name:
-    ; skopiruj do stack buffra
+    ; skopiruj do stack buffra (cap 255 znakov + NUL)
     mov rdi, rsp
+    xor edx, edx            ; pocet zapisanych znakov
 .copy_loop:
     cmp r12, r13
     jge .copy_done
+    cmp edx, 255
+    jge .copy_done          ; dlhy nazov orezeme
     mov al, [r12]
     mov [rdi], al
     inc r12
     inc rdi
+    inc edx
     jmp .copy_loop
 .copy_done:
     mov byte [rdi], 0
@@ -299,6 +303,12 @@ book_lookup:
     mov rdi, [rsi + r12*8]
     lea rsi, [book_sizes]
     mov rcx, [rsi + r12*8]
+    ; orez na cele zaznamy (10B) - velkost nemusi byt delitelna
+    mov rax, rcx
+    xor edx, edx
+    mov rcx, 10
+    div rcx
+    imul rcx, rax, 10
     xor rbx, rbx
 
 .entry_loop:

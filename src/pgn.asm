@@ -520,6 +520,8 @@ pgn_get_date:
     xor edi, edi                ; CLOCK_REALTIME
     mov rsi, rsp
     syscall
+    test rax, rax
+    js .fallback                ; clock_gettime zlyhal
     ; dni od epochy
     mov rax, [rsp]
     xor edx, edx
@@ -625,6 +627,16 @@ pgn_get_date:
     mov ecx, 2
     call pgn_dec_pad
     mov byte [rdi], 0
+    jmp .done
+.fallback:
+    ; "????.??.??" pri zlyhani clock_gettime
+    lea rdi, [pgn_date_buf]
+    mov dword [rdi], 0x3F3F3F3F     ; "????"
+    mov word [rdi+4], 0x3F2E        ; ".?"
+    mov word [rdi+6], 0x3F3F        ; "??"
+    mov word [rdi+8], 0x3F2E        ; ".?"
+    mov byte [rdi+10], 0
+.done:
     add rsp, 48
     pop r13
     pop r12
@@ -665,6 +677,8 @@ pgn_dec_pad:
 ; pgn_line_num - eax = číslo -> append do pgn_line
 ; ------------------------------------------------------------
 pgn_line_num:
+    cmp qword [pgn_line_len], 8188
+    ja .full                ; miesto len do 8192, orezeme
     lea rdi, [pgn_line]
     add rdi, [pgn_line_len]
     mov ecx, 1
@@ -679,17 +693,28 @@ pgn_line_num:
     lea rax, [pgn_line]
     sub rdi, rax
     mov [pgn_line_len], rdi
+.full:
     ret
 
 ; ------------------------------------------------------------
 ; pgn_line_write - rsi = ptr, rdx = len -> append do pgn_line
 ; ------------------------------------------------------------
 pgn_line_write:
+    mov rax, [pgn_line_len]
+    cmp rax, 8192
+    jae .full               ; buffer plny, orezeme
+    mov rcx, 8192
+    sub rcx, rax            ; volne miesto
+    cmp rdx, rcx
+    jbe .copy
+    mov rdx, rcx            ; orez dlzku
+.copy:
     lea rdi, [pgn_line]
-    add rdi, [pgn_line_len]
+    add rdi, rax
     mov rcx, rdx
     rep movsb
     add [pgn_line_len], rdx
+.full:
     ret
 
 ; ------------------------------------------------------------
@@ -697,9 +722,12 @@ pgn_line_write:
 ; ------------------------------------------------------------
 pgn_line_putc:
     mov rcx, [pgn_line_len]
+    cmp rcx, 8192
+    jae .full               ; buffer plny, orezeme
     lea rdx, [pgn_line]
     mov [rdx + rcx], al
     inc qword [pgn_line_len]
+.full:
     ret
 
 ; ------------------------------------------------------------

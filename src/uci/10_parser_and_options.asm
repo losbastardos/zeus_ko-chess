@@ -392,6 +392,9 @@ uci_parse_fen:
 .copy_loop:
     cmp rcx, 0
     jle .copy_done
+    lea rax, [fen_buf + 127]
+    cmp r14, rax
+    jae .error              ; FEN prilis dlhy pre fen_buf
     movzx rax, byte [move_buf + r12]
     mov [r14], al
     inc r14
@@ -402,12 +405,18 @@ uci_parse_fen:
 .copy_done:
     dec r13
     jz .all_fields
+    lea rax, [fen_buf + 127]
+    cmp r14, rax
+    jae .error
     mov byte [r14], ' '
     inc r14
     mov r12, r15
     jmp .field_loop
 
 .all_fields:
+    lea rax, [fen_buf + 127]
+    cmp r14, rax
+    ja .error               ; miesto pre NUL
     mov byte [r14], 0         ; null terminate
 
     lea rdi, [fen_buf]

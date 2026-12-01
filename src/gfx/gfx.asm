@@ -525,6 +525,12 @@ draw_bmp:
     cmp r8d, ecx
     jge .done
 
+    ; clip na vysku framebufferu
+    mov eax, r13d
+    add eax, r8d
+    cmp eax, [fb_height]
+    jge .done
+
     mov r9d, ecx
     dec r9d
     sub r9d, r8d
@@ -556,13 +562,17 @@ draw_bmp:
     cmp r9d, ebx
     jge .next_row
 
-    mov rcx, r9
-    shl rcx, 1
-    add rcx, r9
+    ; clip na sirku framebufferu
+    mov eax, r12d
+    add eax, r9d
+    cmp eax, [fb_width]
+    jge .next_row
 
-    movzx rax, byte [rsi + rcx + 0]
-    movzx rdx, byte [rsi + rcx + 1]
-    movzx r10, byte [rsi + rcx + 2]
+    lea r11, [r9 + r9*2]    ; pixel offset = col*3 (rcx drzi height!)
+
+    movzx rax, byte [rsi + r11 + 0]
+    movzx rdx, byte [rsi + r11 + 1]
+    movzx r10, byte [rsi + r11 + 2]
 
     cmp rax, 0xFF
     jne .write
@@ -577,8 +587,8 @@ draw_bmp:
     shl rdx, 8
     or rax, rdx
     or rax, r10
-    mov ebx, 0xFF000000
-    or rax, rbx
+    mov r11d, 0xFF000000    ; ebx drzi width, nesmie sa clobbernut
+    or rax, r11
     mov [r15 + r9*4], eax
 
 .skip:
@@ -684,6 +694,35 @@ load_bmp_index:
     movzx rax, byte [r15 + 1]
     cmp al, 'M'
     jne .error
+
+    ; validacia hlavicky: velkost, bpp, kompresia, rozmery
+    cmp r14, 54
+    jl .error
+    cmp word [r15 + 0x1C], 24   ; bpp == 24
+    jne .error
+    cmp dword [r15 + 0x1E], 0   ; bez kompresie
+    jne .error
+    mov eax, [r15 + 0x12]       ; width
+    test eax, eax
+    jle .error
+    mov ecx, [r15 + 0x16]       ; height (zaporna = top-down)
+    test ecx, ecx
+    jz .error
+    jns .hpos
+    neg ecx
+.hpos:
+    mov r8d, eax                ; width
+    mov r9d, ecx                ; height (abs)
+    lea rax, [r8 + r8*2]
+    add rax, 3
+    and rax, -4                 ; pitch = (width*3+3)&~3
+    mul r9                      ; rax = height*pitch
+    test rdx, rdx
+    jnz .error
+    add rax, 54
+    jc .error
+    cmp rax, r14                ; musi sa zmestit do suboru
+    ja .error
 
     mov eax, [r15 + 0x12]
     mov [bmp_widths + r12*4], eax

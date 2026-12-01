@@ -166,13 +166,18 @@ eco_lookup:
 
     ; najdene: name_off (rel. k zaciatku blobu), eco[4]
     mov eax, [rsi + 8]
+    cmp rax, [eco_blob]     ; name_off mimo blobu -> odmietni
+    jae .no
     mov rdi, [eco_names]
     add rdi, rax
     mov [eco_name_ptr], rdi
 
-    ; dlzka mena (po NUL)
+    ; dlzka mena (po NUL, ohranicene na koniec blobu)
     xor rax, rax
+    mov rdx, [eco_blob]
 .len:
+    cmp rax, rdx
+    jae .no                 ; meno bez NUL v ramci blobu
     cmp byte [rdi + rax], 0
     je .len_done
     inc rax
