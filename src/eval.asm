@@ -51,6 +51,12 @@ eval_dbg_lp_first: times 12 db 255
 section .bss
 passed_w:        resq 1          ; maska bielych passed pesiacov
 passed_b:        resq 1
+; pawn hash: 65536 zaznamov x 64B, index = mix(wp, bp) & 0xFFFF
+; zaznam: +0 wp u64, +8 bp u64 (plne porovnanie = ziaden kolizny risk),
+;         +16 tapered pawn-struct prispevok i32 (+20 pad),
+;         +24 passed_w u64, +32 passed_b u64
+; (kralozavisly passed bonus sa necachuje — pocita sa vzdy z passed mask)
+pawn_hash:       resb 65536*64
 section .data
 
 ; MG material = povodne hodnoty; EG: pesiaci viac, leziece menej
@@ -1118,6 +1124,35 @@ evaluate:
     sub r15d, BISHOP_PAIR
 .no_bp_b:
 
+    ; --- pawn hash: kluc = priamo pawn bitboardy (ziadny Zobrist loop) ---
+    mov r12, [rbp - 8]                ; wp
+    mov r13, [rbp - 16]               ; bp
+    mov rax, r12
+    mov rcx, r13
+    rol rcx, 32
+    xor rax, rcx
+    mov rcx, rax
+    shr rcx, 16
+    xor rax, rcx
+    and rax, 0xFFFF
+    shl rax, 6                        ; *64B zaznam
+    lea rsi, [pawn_hash]
+    add rsi, rax
+    cmp [rsi], r12
+    jne .ph_miss
+    cmp [rsi + 8], r13
+    jne .ph_miss
+    ; hit: tapered pawn-struct prispevok + passed masky z cache
+    mov eax, [rsi + 16]
+    add r15d, eax
+    mov rax, [rsi + 24]
+    mov [passed_w], rax
+    mov rax, [rsi + 32]
+    mov [passed_b], rax
+    jmp .pp_bonus
+.ph_miss:
+    mov dword [rbp - 96], r15d        ; baseline pre delta (zone2 volne)
+
     ; --- pawn structure per file: doubled + isolated ---
     mov qword [passed_w], 0
     mov qword [passed_b], 0
@@ -1206,28 +1241,8 @@ evaluate:
     and rdi, rsi
     and rdi, [rbp - 16]
     jnz .pp_w_loop
-    ; passed: bonus = PASSED_BASE + PASSED_STEP * rank
+    ; passed: zaznac do masky (bonus sa pocita az v .pp_bonus — zavisi od kralov)
     bts qword [passed_w], rdx   ; zaznac bieleho passera
-    ; scaling realizovatelnosti: bonus *= r / (7*KINGDIST + 4*BLOCK)
-    ; rsi = hi_rank_masks[rank], rbx = file -> cesta = hi ranks & file
-    lea edx, [ebx + 56]         ; promotion sq (rank 7)
-    mov r8d, [rbp - 68]         ; cierny kral
-    lea rdi, [file_masks]
-    and rsi, [rdi + rbx*8]
-    push rax
-    call eval_passed_scale      ; eax = r; rcx = rank zostava zachovane
-    mov r9d, eax                ; r9d = r
-    pop r12                     ; r12 = zvysna maska (rax treba na delenie)
-    mov r10d, ecx
-    imul r10d, r10d, PASSED_STEP
-    add r10d, PASSED_BASE       ; bonus
-    imul r10d, r9d              ; bonus * r
-    mov eax, r10d
-    xor edx, edx
-    mov r11d, 7*PASSED_KINGDIST_SCALE + 4*PASSED_BLOCK_SCALE
-    div r11d                    ; eax = bonus * r / 288
-    add r15d, eax
-    mov rax, r12                ; obnov masku bielych pesiacov
     jmp .pp_w_loop
 .pp_w_done:
 
@@ -1258,30 +1273,8 @@ evaluate:
     and rdi, rsi
     and rdi, [rbp - 8]
     jnz .pp_b_loop
-    ; passed: bonus = PASSED_BASE + PASSED_STEP * (7 - rank); rcx = rank
-    ; pozor: nepouzivat eax/rax - v rax je maska ciernych pesiacov!
+    ; passed: zaznac do masky (bonus az v .pp_bonus)
     bts qword [passed_b], rdx   ; zaznac cierneho passera
-    ; scaling realizovatelnosti: bonus *= r / (7*KINGDIST + 4*BLOCK)
-    ; rsi = lo_rank_masks[rank], rbx = file -> cesta = lo ranks & file
-    mov edx, ebx                ; promotion sq (rank 0)
-    mov r8d, [rbp - 64]         ; biely kral
-    lea rdi, [file_masks]
-    and rsi, [rdi + rbx*8]
-    push rax
-    call eval_passed_scale      ; eax = r; rcx = rank zostava zachovane
-    mov r9d, eax                ; r9d = r
-    pop r12                     ; r12 = zvysna maska (rax treba na delenie)
-    mov r10d, 7
-    sub r10d, ecx
-    imul r10d, r10d, PASSED_STEP
-    add r10d, PASSED_BASE       ; bonus
-    imul r10d, r9d              ; bonus * r
-    mov eax, r10d
-    xor edx, edx
-    mov r11d, 7*PASSED_KINGDIST_SCALE + 4*PASSED_BLOCK_SCALE
-    div r11d                    ; eax = bonus * r / 288
-    sub r15d, eax
-    mov rax, r12                ; obnov masku ciernych pesiacov
     jmp .pp_b_loop
 .pp_b_done:
 
@@ -1430,6 +1423,104 @@ evaluate:
     jmp .cpp_b_loop
 
 .cpp_done:
+
+    ; uloz do pawn hash: wp/bp kluc, tapered prispevok (delta r15), passed masky
+    mov r12, [rbp - 8]
+    mov r13, [rbp - 16]
+    mov rax, r12
+    mov rcx, r13
+    rol rcx, 32
+    xor rax, rcx
+    mov rcx, rax
+    shr rcx, 16
+    xor rax, rcx
+    and rax, 0xFFFF
+    shl rax, 6
+    lea rsi, [pawn_hash]
+    add rsi, rax
+    mov [rsi], r12
+    mov [rsi + 8], r13
+    mov eax, r15d
+    sub eax, [rbp - 96]
+    mov [rsi + 16], eax
+    mov rax, [passed_w]
+    mov [rsi + 24], rax
+    mov rax, [passed_b]
+    mov [rsi + 32], rax
+
+.pp_bonus:
+    ; --- passed bonusy (kralozavisle, pocitaju sa vzdy z passed mask) ---
+    ; biele: bonus = (PASSED_BASE + PASSED_STEP * rank) * r / 288
+    mov rax, [passed_w]
+.ppbw_loop:
+    test rax, rax
+    jz .ppbw_done
+    bsf rdx, rax
+    btr rax, rdx
+    mov rbx, rdx
+    and rbx, 7                  ; file
+    mov rcx, rdx
+    shr rcx, 3                  ; rank
+    lea rsi, [hi_rank_masks]
+    mov rsi, [rsi + rcx*8]
+    ; scaling realizovatelnosti: bonus *= r / (7*KINGDIST + 4*BLOCK)
+    ; cesta = hi ranks & file
+    lea edx, [ebx + 56]         ; promotion sq (rank 7)
+    mov r8d, [rbp - 68]         ; cierny kral
+    lea rdi, [file_masks]
+    and rsi, [rdi + rbx*8]
+    push rax
+    call eval_passed_scale      ; eax = r; rcx = rank zostava zachovane
+    mov r9d, eax                ; r9d = r
+    pop r12                     ; r12 = zvysna maska (rax treba na delenie)
+    mov r10d, ecx
+    imul r10d, r10d, PASSED_STEP
+    add r10d, PASSED_BASE       ; bonus
+    imul r10d, r9d              ; bonus * r
+    mov eax, r10d
+    xor edx, edx
+    mov r11d, 7*PASSED_KINGDIST_SCALE + 4*PASSED_BLOCK_SCALE
+    div r11d                    ; eax = bonus * r / 288
+    add r15d, eax
+    mov rax, r12                ; obnov masku bielych passerov
+    jmp .ppbw_loop
+.ppbw_done:
+
+    ; cierne: bonus = (PASSED_BASE + PASSED_STEP * (7 - rank)) * r / 288
+    mov rax, [passed_b]
+.ppbb_loop:
+    test rax, rax
+    jz .ppbb_done
+    bsf rdx, rax
+    btr rax, rdx
+    mov rbx, rdx
+    and rbx, 7                  ; file
+    mov rcx, rdx
+    shr rcx, 3                  ; rank
+    lea rsi, [lo_rank_masks]
+    mov rsi, [rsi + rcx*8]
+    ; cesta = lo ranks & file
+    mov edx, ebx                ; promotion sq (rank 0)
+    mov r8d, [rbp - 64]         ; biely kral
+    lea rdi, [file_masks]
+    and rsi, [rdi + rbx*8]
+    push rax
+    call eval_passed_scale      ; eax = r; rcx = rank zostava zachovane
+    mov r9d, eax                ; r9d = r
+    pop r12                     ; r12 = zvysna maska (rax treba na delenie)
+    mov r10d, 7
+    sub r10d, ecx
+    imul r10d, r10d, PASSED_STEP
+    add r10d, PASSED_BASE       ; bonus
+    imul r10d, r9d              ; bonus * r
+    mov eax, r10d
+    xor edx, edx
+    mov r11d, 7*PASSED_KINGDIST_SCALE + 4*PASSED_BLOCK_SCALE
+    div r11d                    ; eax = bonus * r / 288
+    sub r15d, eax
+    mov rax, r12                ; obnov masku ciernych passerov
+    jmp .ppbb_loop
+.ppbb_done:
 
     ; --- veze: open/semi-open file, 7. rank ---
     ; 3A loop fix: iteracny index drzat oddelene (r9d),
