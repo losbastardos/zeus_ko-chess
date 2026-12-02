@@ -258,6 +258,26 @@ fen_next_token:
     ret
 
 ; ============================================================
+; fen_parse_uint - cislo z FEN tokenu (nie je NUL-terminated);
+; cita cislice az po prvy ne-cislici (medzera/NUL)
+; Vstup: rsi = ukazatel na token
+; Vystup: rax = cislo (0 ak ziadna cislica)
+; ============================================================
+fen_parse_uint:
+    xor rax, rax
+.loop:
+    movzx ecx, byte [rsi]
+    sub ecx, '0'
+    cmp ecx, 9
+    ja .done
+    imul rax, 10
+    add rax, rcx
+    inc rsi
+    jmp .loop
+.done:
+    ret
+
+; ============================================================
 ; parse_fen_string - hlavný FEN parser
 ; Vstup: rdi = ukazateľ na null-terminated FEN reťazec
 ; Vystup: rax = 0 OK, 1 chyba
@@ -363,11 +383,12 @@ parse_fen_string:
     mov byte [enpassant], 255
 .ep_done:
 
-    ; halfmove clock
+    ; halfmove clock (token nie je NUL-terminated — fen_parse_uint
+    ; sa zastavi na prvom ne-cislici, na rozdiel od parse_int)
     mov rdi, r15
     call fen_next_token
     mov rsi, rax
-    call parse_int
+    call fen_parse_uint
     mov [halfmove], al
     mov r15, rdi
 
@@ -375,7 +396,7 @@ parse_fen_string:
     mov rdi, r15
     call fen_next_token
     mov rsi, rax
-    call parse_int
+    call fen_parse_uint
     mov [fullmove], ax
 
     ; hash & history
