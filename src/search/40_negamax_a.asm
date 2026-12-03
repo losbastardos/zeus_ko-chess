@@ -121,12 +121,13 @@ negamax:
     cmp qword [tb_path_len], 0
     jle .tb_skip
 
-    ; ak je na sachovnici <= 3 kamenov, skus WDL probe
-    ; 4+ piece sety nie su v engine este plne stabilne -> fallback na normalny search
+    ; ak je na sachovnici <= 4 kamenov, skus WDL probe
+    ; 4-piece decode (pawnless aj pawnful) je overeny cez tbtest/oracle
+    ; (5+ piece nie je implementovane -> fallback na normalny search)
     ; zname skore vratime okamzite; TB_NOT_FOUND = normalny search
     ; (pouzivame len caller-saved registre, nic nie je live)
     call tb_piece_count
-    cmp eax, 3
+    cmp eax, 4
     jg .tb_skip
     call tb_probe_wdl
     cmp eax, TB_NOT_FOUND
