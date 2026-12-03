@@ -186,6 +186,14 @@ uci_loop:
     test rax, rax
     jnz .acc3check
 
+    ; 'acc3verify' (non-standard helper: NNUE3 eval verify rezim on/off/stat)
+    mov rdi, r12
+    mov rsi, rbx
+    lea rdx, [rel .str_acc3verify]
+    call uci_str_eq
+    test rax, rax
+    jnz .acc3verify
+
     ; 'evaldiff' (non-standard helper: static diferencial list-path vs scan-path)
     mov rdi, r12
     mov rsi, rbx
@@ -404,6 +412,53 @@ uci_loop:
     xor eax, eax
     call print_number
 .acc3check_done:
+    mov rax, SYS_WRITE
+    mov rdi, STDOUT
+    mov rsi, msg_newline
+    mov rdx, 1
+    syscall
+    jmp .loop
+
+.acc3verify:
+    ; acc3verify [0|1] - bez argumentu vypise pocitadla, s argumentom
+    ; prepne verify rezim a vynuluje pocitadla
+    mov rdi, 10                  ; token za 'acc3verify' (dlzka 10)
+    call uci_token
+    cmp rax, -1
+    je .acc3verify_stat
+    test rbx, rbx
+    jz .acc3verify_stat
+    mov rdi, rax
+    mov rsi, rbx
+    call uci_parse_int
+    test rax, rax
+    jz .acc3verify_off
+    mov byte [nnue3_verify], 1
+    jmp .acc3verify_reset
+.acc3verify_off:
+    mov byte [nnue3_verify], 0
+.acc3verify_reset:
+    mov qword [nnue3_vcount], 0
+    mov qword [nnue3_vfail], 0
+    cmp byte [nnue3_verify], 1
+    jne .acc3verify_poff
+    lea rdi, [uci_info_acc3verify_on]
+    call write_cstr
+    jmp .acc3verify_nl
+.acc3verify_poff:
+    lea rdi, [uci_info_acc3verify_off]
+    call write_cstr
+    jmp .acc3verify_nl
+.acc3verify_stat:
+    lea rdi, [uci_info_acc3verify_prefix]
+    call write_cstr
+    mov rax, [nnue3_vcount]
+    call print_number
+    lea rdi, [uci_info_acc3verify_fail]
+    call write_cstr
+    mov rax, [nnue3_vfail]
+    call print_number
+.acc3verify_nl:
     mov rax, SYS_WRITE
     mov rdi, STDOUT
     mov rsi, msg_newline
@@ -1685,6 +1740,7 @@ uci_loop:
 .str_eval:    db "eval", 0
 .str_evaldiff: db "evaldiff", 0
 .str_acc3check: db "acc3check", 0
+.str_acc3verify: db "acc3verify", 0
 .str_evalstate: db "evalstate", 0
 .str_hashtest: db "hashtest", 0
 .str_nnuewalk: db "nnuewalk", 0

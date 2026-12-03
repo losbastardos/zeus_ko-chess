@@ -237,6 +237,10 @@ uci_info_acc3check_failrole: db " fail_role=", 0
 uci_info_acc3check_failidx:  db " fail_j=", 0
 uci_acc3check_failrole: db 0
 uci_acc3check_failidx:  db 0
+uci_info_acc3verify_prefix: db "info string acc3verify vcount=", 0
+uci_info_acc3verify_fail:   db " vfail=", 0
+uci_info_acc3verify_on:     db "info string acc3verify on", 0
+uci_info_acc3verify_off:    db "info string acc3verify off", 0
 uci_str_0000:      db "0000"
 uci_log_bad_bm:    db "!! WARNING: bestmove nie je legalny tah - fallback na prvy legalny", 10
 uci_log_bad_bm_len equ $ - uci_log_bad_bm
@@ -340,6 +344,7 @@ extern nnue2_ready
 extern nnue_acc_valid
 extern nnue_acc_hash
 extern nnue3_acc_check, nnue3_epoch, nnue3_pstate, nnue3_ready
+extern nnue3_verify, nnue3_vcount, nnue3_vfail
 extern undo_sp, undo_stack
 extern key_nnue_file
 extern default_nnue_file

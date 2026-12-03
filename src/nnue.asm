@@ -201,17 +201,23 @@ nnue_acc_hash:  resq 1
 ; NNUE3_MAXH (2048 B/riadok, 8192 B/ply). ply = undo_sp/UNDO_ENTRY_SIZE.
 ; Slot je platny, ak pstate[ply]=1 a pepoch[ply]=nnue3_epoch. make_move
 ; len oznaci child slot stale (1 store); delta sa aplikuje az pri evalu
-; (walk od najblizsieho platneho predka, king tah v retazi = full refresh
-; aktualnej pozicie). Epoch bumpuju apply_move/fen/init — zmeny boardu
-; mimo search make/unmake. Null move board nemeni -> sloty ostavaju platne.
+; (walk od najblizsieho platneho predka, king tah v retazi = refresh;
+; K3: ak je king tah posledny krok a nie je to branie/rosada, staci
+; refresh perspektivy hybajuceho sa krala). Epoch bumpuju
+; apply_move/fen/init — zmeny boardu mimo search make/unmake.
+; Null move board nemeni -> sloty ostavaju platne.
 align 64
 nnue3_stack:   resd 64*4*NNUE3_MAXH
 nnue3_pstate:  resb 64
 nnue3_pepoch:  resq 64
 nnue3_epoch:   resq 1
-nnue3_acc_ptr: resq 1              ; aktivny 4-riadkovy blok pre delta helpery
 nnue3_kc:      resb 1              ; 1 = king_rel cache platna (v ramci ensure)
 nnue3_krel:    resd 2              ; king_rel cache per perspektiva
+; Fuzz verify rezim (K2): 1 = kazdy nnue3_eval overi acc bit-exakt
+; recompute (nnue3_acc_check); pocitadla pre UCI acc3verify.
+nnue3_verify:  resb 1
+nnue3_vcount:  resq 1
+nnue3_vfail:   resq 1
 
 global nnue2_ready, nnue_acc_valid, nnue_acc_hash
 
@@ -228,6 +234,7 @@ global nnue2_move_delta, nnue2_move_delta_inv
 global nnue2_fwd, nnue2_avx2_probe
 global nnue3_load, nnue3_eval, nnue3_ready
 global nnue3_acc_check, nnue3_epoch, nnue3_pstate
+global nnue3_verify, nnue3_vcount, nnue3_vfail
 extern board, side, position_hash, promo_pieces, moved_piece, captured_piece
 extern undo_sp, undo_stack
 
@@ -411,6 +418,14 @@ nnue3_eval:
     push r15
     call nnue3_ensure
     mov rbp, rax                 ; base 4-riadkoveho bloku pre aktualny ply
+    ; fuzz verify rezim: over acc bit-exakt nezavislym recompute
+    cmp byte [nnue3_verify], 0
+    je .have_acc
+    call nnue3_acc_check         ; rbp nemení (callee-saved mimo neho)
+    inc qword [nnue3_vcount]
+    test eax, eax
+    jz .have_acc
+    inc qword [nnue3_vfail]
 .have_acc:
     ; r13d = H, r14 = base, r12 = F*H (bajty), rbx = total
     mov r13d, [nnue3_H]
@@ -440,10 +455,37 @@ nnue3_eval:
     add r15, r12
     add r15, 4                   ; &W2s
     mov ecx, [nnue3_shift_acc]
+    ; K6: SSE4.1 vystupna faza — 8 prvkov naraz; rovnaka celociselna
+    ; aritmetika (psrad = sar, clip 0..255, pmaddwd suma parov mod 2^32)
+    movd xmm6, ecx               ; shift count
+    pxor xmm7, xmm7              ; 0 (clip dolna hranica)
+    mov eax, 255
+    movd xmm8, eax
+    pshufd xmm8, xmm8, 0         ; 255 (clip horna hranica)
+    pxor xmm5, xmm5              ; akumulator 4x i32
     xor edx, edx
 .out_s:
+    mov eax, r13d
+    sub eax, edx
+    cmp eax, 8
+    jl .out_s_t
+    movdqu xmm0, [rdi + rdx*4]
+    movdqu xmm1, [rdi + rdx*4 + 16]
+    psrad xmm0, xmm6
+    psrad xmm1, xmm6
+    pmaxsd xmm0, xmm7
+    pmaxsd xmm1, xmm7
+    pminsd xmm0, xmm8
+    pminsd xmm1, xmm8
+    packssdw xmm0, xmm1          ; 8 x i16 (hodnoty 0..255)
+    movdqu xmm2, [r15 + rdx*2]   ; W2s 8 x i16
+    pmaddwd xmm2, xmm0
+    paddd xmm5, xmm2
+    add edx, 8
+    jmp .out_s
+.out_s_t:                        ; scalar zvysok (H % 8)
     cmp edx, r13d
-    jae .phase_o
+    jae .out_s_h
     mov eax, dword [rdi + rdx*4]
     sar eax, cl
     jns .s_hi
@@ -457,7 +499,15 @@ nnue3_eval:
     imul eax, r8d
     add ebx, eax
     inc edx
-    jmp .out_s
+    jmp .out_s_t
+.out_s_h:                        ; horizontálny súčet akumulátora
+    movdqa xmm0, xmm5
+    pshufd xmm1, xmm0, 0x4E
+    paddd xmm0, xmm1
+    pshufd xmm1, xmm0, 0xB1
+    paddd xmm0, xmm1
+    movd eax, xmm0
+    add ebx, eax
     ; ---- vystupna faza O: acc_o = slot[rola o][persp=1-side] ----
 .phase_o:
     movzx eax, byte [side]
@@ -470,10 +520,30 @@ nnue3_eval:
     mov rax, r13
     shl rax, 1
     add r15, rax                 ; &W2o
+    pxor xmm5, xmm5
     xor edx, edx
 .out_o:
+    mov eax, r13d
+    sub eax, edx
+    cmp eax, 8
+    jl .out_o_t
+    movdqu xmm0, [rdi + rdx*4]
+    movdqu xmm1, [rdi + rdx*4 + 16]
+    psrad xmm0, xmm6
+    psrad xmm1, xmm6
+    pmaxsd xmm0, xmm7
+    pmaxsd xmm1, xmm7
+    pminsd xmm0, xmm8
+    pminsd xmm1, xmm8
+    packssdw xmm0, xmm1
+    movdqu xmm2, [r15 + rdx*2]   ; W2o 8 x i16
+    pmaddwd xmm2, xmm0
+    paddd xmm5, xmm2
+    add edx, 8
+    jmp .out_o
+.out_o_t:                        ; scalar zvysok (H % 8)
     cmp edx, r13d
-    jae .done
+    jae .out_o_h
     mov eax, dword [rdi + rdx*4]
     sar eax, cl
     jns .o_hi
@@ -487,7 +557,15 @@ nnue3_eval:
     imul eax, r8d
     add ebx, eax
     inc edx
-    jmp .out_o
+    jmp .out_o_t
+.out_o_h:
+    movdqa xmm0, xmm5
+    pshufd xmm1, xmm0, 0x4E
+    paddd xmm0, xmm1
+    pshufd xmm1, xmm0, 0xB1
+    paddd xmm0, xmm1
+    movd eax, xmm0
+    add ebx, eax
 .done:
     mov ecx, [nnue3_shift_out]
     mov eax, ebx
@@ -580,6 +658,66 @@ nnue3_refresh_to:
     ret
 
 ; ============================================================
+; nnue3_refresh_persp - recompute 2 riadkov JEDNEJ perspektivy
+; (rola s aj o) do dest bloku z board[64].
+; Vstup: rdi = dest (4 riadky x NNUE3_MAXH dword), edx = perspektiva (0/1)
+; ============================================================
+nnue3_refresh_persp:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    push rbp
+    sub rsp, 264                 ; idx buffer + persp slot
+    mov rbp, rdi                 ; dest base
+    mov [rsp + 256], edx         ; perspektiva
+    mov r13d, [nnue3_H]
+    mov r14, [nnue3_base]
+    mov eax, NNUE3_F
+    mov r12, rax
+    imul r12, r13                ; F*H bajtov
+    ; W1s base = base + 32 + 4H
+    mov rax, r13
+    shl rax, 2
+    lea rbx, [r14 + 32]
+    add rbx, rax                 ; rbx = W1s
+    ; zozbieraj idx danej perspektivy
+    mov edx, [rsp + 256]
+    mov rdi, rsp
+    call nnue2_halfkp_collect
+    mov r15d, eax                ; count
+    ; riadok (s,p) = dest + p*2048
+    mov eax, [rsp + 256]
+    shl eax, 11
+    lea rdi, [rbp + rax]
+    lea rsi, [r14 + 32]          ; b1s
+    mov r8, rbx                  ; W1s
+    mov r9d, r15d
+    mov r10, rsp
+    call nnue3_fill_row
+    ; riadok (o,p) = dest + 4096 + p*2048
+    mov eax, [rsp + 256]
+    shl eax, 11
+    lea rdi, [rbp + rax + 4096]
+    mov rax, r13
+    shl rax, 1
+    lea rsi, [r14 + 32]
+    add rsi, rax                 ; b1o
+    lea r8, [rbx + r12]          ; W1o
+    mov r9d, r15d
+    mov r10, rsp
+    call nnue3_fill_row
+    add rsp, 264
+    pop rbp
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; ============================================================
 ; nnue3_fill_row - naplni jeden acc riadok: bias + sum W1[idx] riadkov
 ; Vstup: rdi = dest (H dword), rsi = bias i16[H], r8 = W1 base (i8),
 ;        r9d = count, r10 = idx buffer, r13d = H
@@ -617,20 +755,13 @@ nnue3_fill_row:
     ret
 
 ; ============================================================
-; nnue3_king_rel - king_rel danej perspektivy (po xor 56 pre ciernu),
-; 255 ak kral nenajdeny. Ak je nnue3_kc=1, cita z cache nnue3_krel
-; (naplna nnue3_ensure; v delte retazi su kralovia statici, lebo king
-; tah = refresh). Inak plny scan boardu.
+; nnue3_king_rel_scan - king_rel danej perspektivy (po xor 56 pre
+; ciernu), 255 ak kral nenajdeny. Plny scan boardu; nnue3_ensure si
+; vysledky cache-uje do nnue3_krel (v delte retazi su kralovia statici,
+; lebo king tah = refresh).
 ; Vstup: edx = perspektiva (0/1); Vystup: eax = king_rel
 ; Clobbers: rcx, r10, r11
 ; ============================================================
-nnue3_king_rel:
-    cmp byte [nnue3_kc], 1
-    jne nnue3_king_rel_scan
-    lea eax, [nnue3_krel]
-    mov eax, dword [rax + rdx*4]
-    ret
-
 nnue3_king_rel_scan:
     lea r11, [board]
     mov ecx, 255
@@ -671,148 +802,203 @@ nnue3_king_rel_scan:
     ret
 
 ; ============================================================
-; nnue3_acc_delta - delta jedneho idx pre obe roly danej perspektivy
-; Vstup: eax = added idx (-1 = ziaden), ecx = removed idx (-1 = ziaden),
-;        edx = perspektiva (0/1)
-;   row(s,p) += W1s[added] - W1s[removed]
-;   row(o,p) += W1o[added] - W1o[removed]
-; Clobbers: rax, rcx, rdx, rsi, rdi, r8-r11
+; nnue3_walk_step - K4: fused krok walku: dst 4 riadky = src riadky
+; + delty undo zaznamu v JEDNOM prechode (ziadna medzikopia slotu).
+; Vstup: rdi = undo entry, rsi = src slot base, rdx = dst slot base
+; Predpoklady: moved != KING (ensure filtruje refresh pripady),
+; king_rel cache platna (kc=1; v retazi sa kral nemoze hybat).
 ; ============================================================
-nnue3_acc_delta:
-    push rbx
-    push r12
-    push r13
-    mov r12d, eax                ; added
-    mov r13d, ecx                ; removed
-    mov ebx, edx                 ; perspektiva
-    ; W1s base = base + 32 + 4H
-    mov r8d, [nnue3_H]
-    mov r9, [nnue3_base]
-    mov eax, r8d
-    shl eax, 2
-    lea r9, [r9 + 32]
-    add r9, rax                  ; r9 = W1s
-    ; F*H bajtov (offset W1o)
-    mov eax, NNUE3_F
-    imul eax, r8d                ; F*H
-    ; --- rola s: riadok = acc_ptr + persp*2048 ---
-    mov eax, ebx
-    shl eax, 11
-    mov rdi, [nnue3_acc_ptr]
-    add rdi, rax
-    mov rsi, r9                  ; W1s
-    mov eax, r12d
-    mov ecx, r13d
-    call nnue3_row_delta
-    ; --- rola o: riadok = acc_ptr + 4096 + persp*2048 ---
-    mov eax, ebx
-    shl eax, 11
-    mov rdi, [nnue3_acc_ptr]
-    add rdi, rax
-    add rdi, 4096
-    mov eax, NNUE3_F
-    imul eax, r8d
-    lea rsi, [r9 + rax]          ; W1o
-    mov eax, r12d
-    mov ecx, r13d
-    call nnue3_row_delta
-    pop r13
-    pop r12
-    pop rbx
-    ret
-
-; ============================================================
-; nnue3_row_delta - jeden riadok: row += W1[added] - W1[removed]
-; Vstup: rdi = riadok, rsi = W1 base, eax = added (-1), ecx = removed (-1),
-;        r8d = H. Clobbers: rax, rcx, rdx, rsi, rdi, r10, r11
-; ============================================================
-nnue3_row_delta:
-    test eax, eax
-    js .chk_rem
-    ; add W1[added]
-    imul eax, r8d
-    lea rdx, [rsi + rax]
-    xor ecx, ecx
-.add_loop:
-    cmp ecx, r8d
-    jae .chk_rem
-    movsx eax, byte [rdx + rcx]
-    add dword [rdi + rcx*4], eax
-    inc ecx
-    jmp .add_loop
-.chk_rem:
-    test r13d, r13d
-    js .done
-    mov eax, r13d
-    imul eax, r8d
-    lea rdx, [rsi + rax]
-    xor ecx, ecx
-.sub_loop:
-    cmp ecx, r8d
-    jae .done
-    movsx eax, byte [rdx + rcx]
-    sub dword [rdi + rcx*4], eax
-    inc ecx
-    jmp .sub_loop
-.done:
-    ret
-
-; ============================================================
-; nnue3_delta_both - delta hybajucej figurky pre OBE perspektivy
-; Vstup: esi = from sq, edi = to sq, ecx = removed piece, r8d = added piece
-;   pre p=0,1: row(s/p,o/p) += W1[idx(to,added,p)] - W1[idx(from,removed,p)]
-; ============================================================
-nnue3_delta_both:
+nnue3_walk_step:
     push rbx
     push r12
     push r13
     push r14
-    sub rsp, 8
-    mov r12d, esi                ; from
-    mov r13d, edi                ; to
-    mov r14d, ecx                ; removed piece
-    mov ebx, r8d                 ; added piece
-    ; --- perspektiva 0 ---
-    xor edx, edx
-    call nnue3_king_rel
-    mov r8d, eax                 ; king_rel p0
-    mov eax, r13d
-    mov ecx, ebx
-    xor edx, edx
-    call nnue2_halfkp_idx        ; added idx (r8d = king_rel)
-    mov [rsp], rax
-    mov edx, 0
-    call nnue3_king_rel
-    mov r8d, eax
-    mov eax, r12d
-    mov ecx, r14d
-    xor edx, edx
-    call nnue2_halfkp_idx        ; removed idx
-    mov ecx, eax
-    mov eax, [rsp]
-    xor edx, edx
-    call nnue3_acc_delta
-    ; --- perspektiva 1 ---
-    mov edx, 1
-    call nnue3_king_rel
-    mov r8d, eax
-    mov eax, r13d
-    mov ecx, ebx
-    mov edx, 1
+    push r15
+    push rbp
+    sub rsp, 88
+    ; lokalne: 0 from, 4 to, 8 flags, 12 moved, 16 added, 20 captured,
+    ; 24 idx_add[2], 32 idx_sub[2], 40 idx_cap[2], 48 src, 56 dst, 64 H, 68 F*H
+    mov [rsp + 48], rsi
+    mov [rsp + 56], rdx
+    movzx eax, byte [rdi + 0]
+    mov [rsp + 0], eax           ; from
+    movzx eax, byte [rdi + 1]
+    mov [rsp + 4], eax           ; to
+    movzx eax, byte [rdi + 2]
+    mov [rsp + 8], eax           ; flags
+    movzx eax, byte [rdi + 3]
+    mov [rsp + 12], eax          ; moved
+    movzx eax, byte [rdi + 4]
+    mov [rsp + 20], eax          ; captured
+    ; added = promo ? promo_pieces[flags] | farba : moved
+    mov ecx, [rsp + 8]
+    mov eax, [rsp + 12]
+    cmp ecx, FLAG_PROMO_Q
+    jb .ws_np
+    cmp ecx, FLAG_PROMO_N
+    ja .ws_np
+    lea rdx, [promo_pieces]
+    movzx eax, byte [rdx + rcx]
+    mov ecx, [rsp + 12]
+    and ecx, COLOR_MASK
+    or eax, ecx
+.ws_np:
+    mov [rsp + 16], eax          ; added
+    ; --- idx delty pre obe perspektivy ---
+    xor ebp, ebp                 ; p = 0,1
+.ws_idx_loop:
+    cmp ebp, 2
+    jae .ws_prep
+    ; idx_add = idx(to, added, p)
+    lea rax, [nnue3_krel]
+    mov r8d, [rax + rbp*4]
+    mov eax, [rsp + 4]
+    mov ecx, [rsp + 16]
+    mov edx, ebp
     call nnue2_halfkp_idx
-    mov [rsp], rax
-    mov edx, 1
-    call nnue3_king_rel
-    mov r8d, eax
-    mov eax, r12d
-    mov ecx, r14d
-    mov edx, 1
+    mov [rsp + 24 + rbp*4], eax
+    ; idx_sub = idx(from, moved, p)
+    lea rax, [nnue3_krel]
+    mov r8d, [rax + rbp*4]
+    mov eax, [rsp + 0]
+    mov ecx, [rsp + 12]
+    mov edx, ebp
     call nnue2_halfkp_idx
+    mov [rsp + 32 + rbp*4], eax
+    ; idx_cap = captured ? idx(capsq, captured, p) : -1
+    mov dword [rsp + 40 + rbp*4], -1
+    mov ecx, [rsp + 20]
+    test ecx, ecx
+    jz .ws_idx_next
+    mov eax, [rsp + 4]           ; capsq = to (EP: to -+8 podla farby)
+    cmp dword [rsp + 8], FLAG_ENPASSANT
+    jne .ws_capsq
+    test dword [rsp + 12], COLOR_MASK
+    jnz .ws_ep_b
+    sub eax, 8
+    jmp .ws_capsq
+.ws_ep_b:
+    add eax, 8
+.ws_capsq:
+    lea rdx, [nnue3_krel]
+    mov r8d, [rdx + rbp*4]
+    mov edx, ebp
+    call nnue2_halfkp_idx
+    mov [rsp + 40 + rbp*4], eax
+.ws_idx_next:
+    inc ebp
+    jmp .ws_idx_loop
+.ws_prep:
+    mov eax, [nnue3_H]
+    mov [rsp + 64], eax
     mov ecx, eax
-    mov eax, [rsp]
-    mov edx, 1
-    call nnue3_acc_delta
-    add rsp, 8
+    shl ecx, 2
+    mov r14, [nnue3_base]
+    lea r15, [r14 + 32]
+    add r15, rcx                 ; r15 = W1s
+    mov eax, NNUE3_F
+    imul eax, dword [rsp + 64]   ; F*H
+    mov [rsp + 68], eax
+    ; --- 4 riadky: dst = src + W1[add] - W1[sub] (- W1[cap]) ---
+    xor ebx, ebx                 ; row 0..3
+.ws_row_loop:
+    cmp ebx, 4
+    jae .ws_done
+    mov eax, ebx
+    and eax, 1                   ; p = row & 1
+    mov edx, ebx
+    shr edx, 1                   ; rola = row >> 1
+    ; W1 roly = W1s + rola*F*H
+    mov ecx, [rsp + 68]
+    imul ecx, edx
+    lea rbp, [r15 + rcx]
+    ; offset riadku v slote: p*2048 + rola*4096
+    mov ecx, eax
+    shl ecx, 11
+    mov r8d, edx
+    shl r8d, 12
+    add ecx, r8d
+    mov rsi, [rsp + 48]
+    add rsi, rcx                 ; src riadok
+    mov rdi, [rsp + 56]
+    add rdi, rcx                 ; dst riadok
+    ; ptr delt (idx * H)
+    mov ecx, [rsp + 24 + rax*4]
+    imul ecx, [rsp + 64]
+    lea r9, [rbp + rcx]          ; add riadok
+    mov ecx, [rsp + 32 + rax*4]
+    imul ecx, [rsp + 64]
+    lea r10, [rbp + rcx]         ; sub riadok
+    xor r11d, r11d               ; 0 = bez cap riadku
+    mov ecx, [rsp + 40 + rax*4]
+    test ecx, ecx
+    js .ws_nocap
+    imul ecx, [rsp + 64]
+    lea r11, [rbp + rcx]         ; cap riadok
+.ws_nocap:
+    xor ecx, ecx
+    test r11, r11                ; 64-bit test! (32-bit by testoval bit 31 ptr)
+    jz .ws_l0
+.ws_l1:                          ; s cap: dst = src + add - sub - cap
+    mov eax, [rsp + 64]
+    sub eax, ecx
+    cmp eax, 4
+    jl .ws_l1t
+    ; K5: SSE4.1 — 4 dwordy naraz (pmovsxbd 4x i8 -> 4x i32)
+    movdqu xmm0, [rsi + rcx*4]
+    pmovsxbd xmm1, [r9 + rcx]
+    paddd xmm0, xmm1
+    pmovsxbd xmm1, [r10 + rcx]
+    psubd xmm0, xmm1
+    pmovsxbd xmm1, [r11 + rcx]
+    psubd xmm0, xmm1
+    movdqu [rdi + rcx*4], xmm0
+    add ecx, 4
+    jmp .ws_l1
+.ws_l1t:                         ; scalar zvysok (H % 4)
+    cmp ecx, [rsp + 64]
+    jae .ws_row_next
+    mov eax, [rsi + rcx*4]
+    movsx edx, byte [r9 + rcx]
+    add eax, edx
+    movsx edx, byte [r10 + rcx]
+    sub eax, edx
+    movsx edx, byte [r11 + rcx]
+    sub eax, edx
+    mov [rdi + rcx*4], eax
+    inc ecx
+    jmp .ws_l1t
+.ws_l0:                          ; bez cap
+    mov eax, [rsp + 64]
+    sub eax, ecx
+    cmp eax, 4
+    jl .ws_l0t
+    movdqu xmm0, [rsi + rcx*4]
+    pmovsxbd xmm1, [r9 + rcx]
+    paddd xmm0, xmm1
+    pmovsxbd xmm1, [r10 + rcx]
+    psubd xmm0, xmm1
+    movdqu [rdi + rcx*4], xmm0
+    add ecx, 4
+    jmp .ws_l0
+.ws_l0t:                         ; scalar zvysok
+    cmp ecx, [rsp + 64]
+    jae .ws_row_next
+    mov eax, [rsi + rcx*4]
+    movsx edx, byte [r9 + rcx]
+    add eax, edx
+    movsx edx, byte [r10 + rcx]
+    sub eax, edx
+    mov [rdi + rcx*4], eax
+    inc ecx
+    jmp .ws_l0t
+.ws_row_next:
+    inc ebx
+    jmp .ws_row_loop
+.ws_done:
+    add rsp, 88
+    pop rbp
+    pop r15
     pop r14
     pop r13
     pop r12
@@ -820,83 +1006,12 @@ nnue3_delta_both:
     ret
 
 ; ============================================================
-; nnue3_remove_both - odstranenie figurky z acc (OBE perspektivy)
-; Vstup: esi = sq, ecx = piece
-; ============================================================
-nnue3_remove_both:
-    push rbx
-    push r12
-    sub rsp, 8
-    mov r12d, esi
-    mov ebx, ecx
-    xor edx, edx
-    call nnue3_king_rel
-    mov r8d, eax
-    mov eax, r12d
-    mov ecx, ebx
-    xor edx, edx
-    call nnue2_halfkp_idx
-    mov ecx, eax
-    mov eax, -1
-    xor edx, edx
-    call nnue3_acc_delta
-    mov edx, 1
-    call nnue3_king_rel
-    mov r8d, eax
-    mov eax, r12d
-    mov ecx, ebx
-    mov edx, 1
-    call nnue2_halfkp_idx
-    mov ecx, eax
-    mov eax, -1
-    mov edx, 1
-    call nnue3_acc_delta
-    add rsp, 8
-    pop r12
-    pop rbx
-    ret
-
-; ============================================================
-; nnue3_add_both - pridanie figurky do acc (OBE perspektivy)
-; Vstup: esi = sq, ecx = piece
-; ============================================================
-nnue3_add_both:
-    push rbx
-    push r12
-    sub rsp, 8
-    mov r12d, esi
-    mov ebx, ecx
-    xor edx, edx
-    call nnue3_king_rel
-    mov r8d, eax
-    mov eax, r12d
-    mov ecx, ebx
-    xor edx, edx
-    call nnue2_halfkp_idx
-    mov ecx, -1
-    xor edx, edx
-    call nnue3_acc_delta
-    mov edx, 1
-    call nnue3_king_rel
-    mov r8d, eax
-    mov eax, r12d
-    mov ecx, ebx
-    mov edx, 1
-    call nnue2_halfkp_idx
-    mov ecx, -1
-    mov edx, 1
-    call nnue3_acc_delta
-    add rsp, 8
-    pop r12
-    pop rbx
-    ret
-
-; ============================================================
 ; nnue3_ensure - lazy per-ply akumulator: zabezpeci platny 4-riadkovy
 ; blok pre aktualny ply (undo_sp/256). Ak slot nie je platny, najde
-; najblizsieho platneho predka, skopiruje jeho blok a postupne aplikuje
-; delty tahov z undo zaznamov (walk). King tah v retazi alebo ziaden
-; predok = plny refresh aktualnej pozicie do slotu.
+; najblizsieho platneho predka a postupne aplikuje delty tahov z undo
+; zaznamov (fused walk: dst = src + delty v jednom prechode, SSE4.1).
+; King tah ako posledny krok retaze = refresh len perspektivy krala
+; (K3), inak plny refresh aktualnej pozicie.
 ; Vystup: rax = base bloku pre aktualny ply.
 ; ============================================================
 nnue3_ensure:
@@ -959,32 +1074,63 @@ nnue3_ensure:
     movzx eax, byte [r14 + 3]    ; moved_piece
     and eax, PIECE_MASK
     cmp eax, KING
-    je .refresh_cur
-    ; copy slot r13 -> slot r13+1 (4 riadky x H dword, stride 2048)
+    je .king_step
+    ; K4: fused krok — dst riadky = src riadky + delty v jednom prechode
     mov rax, r13
     shl rax, 13
     lea r15, [nnue3_stack]
     add r15, rax                 ; r15 = src slot base
-    lea rax, [r15 + 8192]        ; dst slot base
-    mov [nnue3_acc_ptr], rax
-    xor edx, edx
-.row_copy:
-    cmp edx, 4
-    jae .copy_done
-    mov eax, edx
-    shl eax, 11                  ; riadok * 2048
-    lea rsi, [r15 + rax]
-    lea rdi, [r15 + rax + 8192]
-    mov ecx, [nnue3_H]
-    rep movsd
-    inc edx
-    jmp .row_copy
-.copy_done:
-    ; delta entry -> dst
-    mov rdi, r14
-    call nnue3_apply_entry
+    mov rdi, r14                 ; undo entry
+    mov rsi, r15
+    lea rdx, [r15 + 8192]        ; dst slot
+    call nnue3_walk_step
     inc r13
     jmp .walk
+.king_step:
+    ; K3: king tah ako POSLEDNY krok retaze -> staci refresh perspektivy
+    ; hybajuceho sa krala; druha perspektiva sa zmenila len pri brani.
+    ; (HalfKP: kral nie je feature, len bucket -> cudzia perspektiva bez
+    ; zmeny feature pri nebranom king tahu.)
+    mov rax, r13
+    inc rax
+    cmp rax, rbx
+    jne .refresh_cur             ; za king tahom pokracuje retaz -> full refresh
+    cmp byte [r14 + 4], 0        ; captured != 0 -> druha persp. strata figury
+    jne .refresh_cur
+    cmp byte [r14 + 2], FLAG_CASTLE ; rosada hybe aj vezou (feature v oboch persp.)
+    je .refresh_cur
+    movzx edx, byte [r14 + 3]
+    and edx, COLOR_MASK
+    shr edx, 3                   ; edx = p (perspektiva hybajuceho sa krala)
+    mov r8d, edx
+    xor r8d, 1                   ; r8d = o (druha perspektiva, copy z parenta)
+    ; copy riadok (s,o): offset o*2048 z parent slotu r13 do slotu p
+    mov rax, r13
+    shl rax, 13
+    lea rsi, [nnue3_stack]
+    add rsi, rax                 ; rsi = parent slot base
+    mov eax, r8d
+    shl eax, 11                  ; o*2048
+    lea rdi, [r12 + rax]
+    add rsi, rax
+    mov ecx, [nnue3_H]
+    rep movsd
+    ; copy riadok (o,o): offset 4096 + o*2048
+    mov rax, r13
+    shl rax, 13
+    lea rsi, [nnue3_stack]
+    add rsi, rax
+    mov eax, r8d
+    shl eax, 11
+    add rsi, rax
+    add rsi, 4096
+    lea rdi, [r12 + rax + 4096]
+    mov ecx, [nnue3_H]
+    rep movsd
+    ; refresh perspektivy p z boardu (aktualna pozicia = child slotu)
+    mov rdi, r12
+    call nnue3_refresh_persp
+    jmp .mark
 .refresh_cur:
     mov rdi, r12
     call nnue3_refresh_to
@@ -1002,67 +1148,6 @@ nnue3_ensure:
     pop r12
     pop rbx
     ret
-
-; ============================================================
-; nnue3_apply_entry - aplikuje deltu jedneho undo zaznamu (smer make)
-; do bloku [nnue3_acc_ptr]. Vstup: rdi = undo entry
-; (0=from,1=to,2=flags,3=moved,4=captured). King tah sem nesmie prist
-; (ensure ho odchyti refreshom).
-; ============================================================
-nnue3_apply_entry:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    push rdi
-    mov r12d, dword [rdi]       ; from | to<<8 | flags<<16 | moved<<24
-    movzx r13d, byte [rdi + 1]  ; to
-    movzx r14d, byte [rdi + 2]  ; flags
-    movzx r15d, byte [rdi + 3]  ; moved
-    ; added = promo ? promo_pieces[flags] | farba : moved
-    mov ebx, r15d
-    cmp r14d, FLAG_PROMO_Q
-    jb .np
-    cmp r14d, FLAG_PROMO_N
-    ja .np
-    lea rcx, [promo_pieces]
-    movzx ebx, byte [rcx + r14]
-    movzx ecx, byte [rdi + 3]
-    and ecx, COLOR_MASK
-    or ebx, ecx
-.np:
-    ; par hybajucej figurky: from -> to
-    mov esi, r12d
-    and esi, 0xFF               ; from
-    mov edi, r13d
-    mov ecx, r15d
-    mov r8d, ebx
-    call nnue3_delta_both
-    ; brana figurka (cap sq = to, pri EP to-+8 podla farby hybacej)
-    pop rdi                     ; entry
-    movzx ecx, byte [rdi + 4]   ; captured
-    test ecx, ecx
-    jz .done
-    mov esi, r13d
-    cmp r14d, FLAG_ENPASSANT
-    jne .cap_go
-    test r15d, COLOR_MASK
-    jnz .ep_b
-    sub esi, 8
-    jmp .cap_go
-.ep_b:
-    add esi, 8
-.cap_go:
-    call nnue3_remove_both
-.done:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
-
 
 ; ============================================================
 ; nnue3_acc_check - E11 debug hook: bit-exakt porovnanie lazy per-ply
