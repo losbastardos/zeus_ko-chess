@@ -146,12 +146,11 @@ eco_lookup:
 
     mov r8, [position_hash]
     xor rcx, rcx            ; lo
-    mov rdx, [eco_count]
-    dec rdx                 ; hi
+    mov rdx, [eco_count]    ; hi (exkluzivne - ziaden underflow pri mise)
 
 .loop:
     cmp rcx, rdx
-    ja .no
+    jae .no
     lea rax, [rcx + rdx]
     shr rax, 1              ; mid
 
@@ -193,7 +192,7 @@ eco_lookup:
     ret
 
 .left:
-    lea rdx, [rax - 1]      ; hi = mid - 1
+    mov rdx, rax            ; hi = mid (exkluzivne)
     jmp .loop
 .right:
     lea rcx, [rax + 1]      ; lo = mid + 1
