@@ -253,7 +253,7 @@ extern hash_delta_pieces, hash_delta_state
 extern nnue2_move_delta, nnue2_move_delta_inv, nnue_acc_hash
 extern nnue3_pstate
 extern bb_occ
-extern tt_probe, tt_store, position_hash
+extern tt_probe, tt_store, position_hash, tt_generation
 extern check_repetition
 extern hash_history, hash_count
 extern tb_piece_count, tb_probe_wdl, tb_probe_dtz, tb_path_len

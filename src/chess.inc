@@ -75,6 +75,9 @@ MATE_SCORE  equ 50000
 TT_EXACT    equ 0
 TT_LOWER    equ 1
 TT_UPPER    equ 2
+; 2-bit vek (generacia) v flag bajte zaznamu, bity 2-3
+TT_AGE_SHIFT equ 2
+TT_AGE_MASK  equ 3
 
 ; Syzygy tablebase vysledky (stub, ziadne zaporne hodnoty)
 TB_LOSS      equ 0

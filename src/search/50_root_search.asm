@@ -65,6 +65,8 @@ search_best_move:
     rep stosd
     ; nova pozicia/go: reset root ordering hintu z predch. iteracie
     mov dword [root_best_move], 0
+    ; nova generacia TT pri kazdom novom go (prva ID iteracia)
+    inc dword [tt_generation]
 .skip_history_clear:
 
     call generate_all_moves

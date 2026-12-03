@@ -22,10 +22,11 @@ DEFAULT REL
 section .bss
 
 tt_fallback: resb 1048576    ; 1MB fallback ked mmap zlyha
+tt_generation: resd 1        ; aktualna generacia TT (2 bity, inkrement per go)
 
 section .text
 
-global tt_init, tt_clear, tt_probe, tt_store, lmr_reduction
+global tt_init, tt_clear, tt_probe, tt_store, lmr_reduction, tt_generation
 
 extern tt_base, tt_bytes, tt_mask, lmr_table
 
@@ -125,6 +126,8 @@ tt_clear:
     xor rax, rax
     rep stosq
 
+    mov dword [tt_generation], 0   ; reset generacie pri vymazani TT
+
 .done:
     pop rdi
     pop rcx
@@ -167,7 +170,8 @@ tt_probe:
     jb .move_only
 
     mov eax, dword [r11 + 12]      ; stored score
-    movzx r10d, byte [r11 + 11]    ; flag
+    movzx r10d, byte [r11 + 11]    ; flag + vek (bity 2-3); pri probe vek ignorujeme
+    and r10d, 3
 
     cmp r10d, TT_EXACT
     je .usable
@@ -215,12 +219,30 @@ tt_store:
     shl r10, 4
     add r11, r10
 
-    ; replacement: prepis pri inom hashi alebo >= hlbke
+    ; replacement:
+    ;  - rovnaky hash: depth-preferred (prepis pri >= hlbke, ako doteraz)
+    ;  - iny hash, zaznam starsi o >=2 generacie: vzdy prepis
+    ;  - iny hash, rovnaky vek (alebo o 1): depth-preferred
     mov rax, [r11]
     cmp rax, rdi
-    jne .do_store
+    jne .diff_hash
 
     movzx r9d, byte [r11 + 10]
+    cmp r9, rsi
+    ja .done
+    jmp .do_store
+
+.diff_hash:
+    movzx r9d, byte [r11 + 11]
+    shr r9d, TT_AGE_SHIFT
+    and r9d, TT_AGE_MASK          ; ulozena generacia
+    mov r10d, [tt_generation]
+    and r10d, TT_AGE_MASK         ; aktualna generacia
+    sub r10d, r9d
+    and r10d, TT_AGE_MASK         ; rozdiel veku (mod 4)
+    cmp r10d, 2
+    jae .do_store                 ; starsi o >=2 generacie -> vzdy prepis
+    movzx r9d, byte [r11 + 10]    ; rovnaky vek: depth-preferred
     cmp r9, rsi
     ja .done
 
@@ -228,9 +250,14 @@ tt_store:
     ; lock-free: payload (8B) najprv, mfence, potom hash (8B).
     ; x86 garantuje atomicitu aligned 8B zapisov; tt_probe cita hash az
     ; po payloade, takze torn read da len validny (starsi) zaznam.
+    ; Vek sa zapisuje v tom istom bajte ako flag (jeden zapis v payload casti).
     mov [r11 + 8], r8w
     mov byte [r11 + 10], sil
-    mov byte [r11 + 11], cl
+    mov eax, [tt_generation]
+    and eax, TT_AGE_MASK
+    shl eax, TT_AGE_SHIFT
+    or al, cl                     ; flag (bity 0-1) + vek (bity 2-3)
+    mov byte [r11 + 11], al
     mov dword [r11 + 12], edx
     mfence
     mov [r11], rdi
