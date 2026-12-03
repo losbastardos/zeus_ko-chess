@@ -287,6 +287,24 @@ extern pl_lists, pl_counts, pl_dirty
 %endmacro
 
 ; ============================================================
+; TAPERW mg, eg - tapered vaha do eax
+;   eax = (mg*phase + eg*(24-phase)) / 24, phase = [rbp-56]
+;   Clobber: eax, ecx, edx
+; ============================================================
+%macro TAPERW 2
+    mov eax, %1
+    mov ecx, [rbp - 56]
+    imul eax, ecx
+    mov edx, 24
+    sub edx, ecx
+    imul edx, %2
+    add eax, edx
+    cdq
+    mov ecx, 24
+    idiv ecx
+%endmacro
+
+; ============================================================
 ; eval_knight_outpost - jazdec na outposte?
 ; Vstup:  r12 = sq, r13d = farba jazdca (0/8)
 ; Vystup: eax = 1 (outpost: rank 4-6, brany vlastnym pesiacom,
@@ -1482,6 +1500,53 @@ evaluate:
     mov r11d, 7*PASSED_KINGDIST_SCALE + 4*PASSED_BLOCK_SCALE
     div r11d                    ; eax = bonus * r / 288
     add r15d, eax
+    ; --- E3: vlastny kral blizko passera (chebyshev <= 2 od pesiaka/stop) ---
+    ; rbx = file, rcx = rank passera
+    mov r8d, [rbp - 64]         ; biely kral
+    mov r9d, r8d
+    and r9d, 7                  ; file krala
+    sub r9d, ebx                ; df
+    jns .ppbw_kf_ok
+    neg r9d
+.ppbw_kf_ok:
+    shr r8d, 3                  ; rank krala
+    sub r8d, ecx                ; dr voci pesiakovi
+    mov r10d, r8d
+    dec r10d                    ; dr voci stop policku (rank+1)
+    mov eax, r8d
+    sar eax, 31
+    xor r8d, eax
+    sub r8d, eax                ; |dr|
+    mov eax, r10d
+    sar eax, 31
+    xor r10d, eax
+    sub r10d, eax               ; |dr_stop|
+    cmp r8d, r10d
+    jle .ppbw_dr_min
+    mov r8d, r10d
+.ppbw_dr_min:
+    cmp r9d, r8d                ; dist = max(df, min(|dr|,|dr_stop|))
+    jge .ppbw_dist
+    mov r8d, r9d
+.ppbw_dist:
+    cmp r8d, 2
+    jg .ppbw_king_done
+    TAPERW PP_KING_MG, PP_KING_EG
+    add r15d, eax
+.ppbw_king_done:
+    ; --- E3: blocked passer malus (stop obsadene ciernou figuroU) ---
+    lea eax, [rcx + 1]
+    shl eax, 3
+    add eax, ebx                ; stop sq = pesiak + 1 rank
+    lea rdi, [board]
+    movzx eax, byte [rdi + rax]
+    test eax, eax
+    jz .ppbw_blk_done
+    test eax, BLACK
+    jz .ppbw_blk_done
+    TAPERW PP_BLOCKED_MG, PP_BLOCKED_EG
+    sub r15d, eax
+.ppbw_blk_done:
     mov rax, r12                ; obnov masku bielych passerov
     jmp .ppbw_loop
 .ppbw_done:
@@ -1518,6 +1583,53 @@ evaluate:
     mov r11d, 7*PASSED_KINGDIST_SCALE + 4*PASSED_BLOCK_SCALE
     div r11d                    ; eax = bonus * r / 288
     sub r15d, eax
+    ; --- E3: vlastny kral blizko passera (chebyshev <= 2 od pesiaka/stop) ---
+    ; rbx = file, rcx = rank passera
+    mov r8d, [rbp - 68]         ; cierny kral
+    mov r9d, r8d
+    and r9d, 7                  ; file krala
+    sub r9d, ebx                ; df
+    jns .ppbb_kf_ok
+    neg r9d
+.ppbb_kf_ok:
+    shr r8d, 3                  ; rank krala
+    sub r8d, ecx                ; dr voci pesiakovi
+    mov r10d, r8d
+    inc r10d                    ; dr voci stop policku (rank-1)
+    mov eax, r8d
+    sar eax, 31
+    xor r8d, eax
+    sub r8d, eax                ; |dr|
+    mov eax, r10d
+    sar eax, 31
+    xor r10d, eax
+    sub r10d, eax               ; |dr_stop|
+    cmp r8d, r10d
+    jle .ppbb_dr_min
+    mov r8d, r10d
+.ppbb_dr_min:
+    cmp r9d, r8d                ; dist = max(df, min(|dr|,|dr_stop|))
+    jge .ppbb_dist
+    mov r8d, r9d
+.ppbb_dist:
+    cmp r8d, 2
+    jg .ppbb_king_done
+    TAPERW PP_KING_MG, PP_KING_EG
+    sub r15d, eax
+.ppbb_king_done:
+    ; --- E3: blocked passer malus (stop obsadene bielou figuroU) ---
+    lea eax, [rcx - 1]
+    shl eax, 3
+    add eax, ebx                ; stop sq = pesiak - 1 rank
+    lea rdi, [board]
+    movzx eax, byte [rdi + rax]
+    test eax, eax
+    jz .ppbb_blk_done
+    test eax, BLACK
+    jnz .ppbb_blk_done
+    TAPERW PP_BLOCKED_MG, PP_BLOCKED_EG
+    add r15d, eax
+.ppbb_blk_done:
     mov rax, r12                ; obnov masku ciernych passerov
     jmp .ppbb_loop
 .ppbb_done:

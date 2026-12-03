@@ -14,6 +14,12 @@ PASSED_STEP    equ 25
 ; blk = podiel volnych policok pred pesiacom na jeho file (0..4 stvrtiny)
 PASSED_KINGDIST_SCALE equ 32
 PASSED_BLOCK_SCALE    equ 16
+; E3: vlastny kral blizko passera (chebyshev <= 2 od pesiaka alebo stop policka)
+PP_KING_MG     equ 0
+PP_KING_EG     equ 10
+; E3: blocked passer malus — stop policko obsadene superovou figuroU
+PP_BLOCKED_MG  equ 10
+PP_BLOCKED_EG  equ 5
 CONNECTED_PP_BASE equ 8
 CONNECTED_PP_STEP equ 1
 ROOK_OPEN      equ 25
