@@ -588,6 +588,61 @@
 .corr_store:
     mov dword [r8 + rdx*4], eax
 %endif
+
+    ; countermove correction update: rovnaky gradient ako corr_history,
+    ; kluc [figura][prev_to] z predchadzajuceho tahu (rbp-60)
+%if ENABLE_CORR_HISTORY = 1
+    mov edx, dword [rbp - 68]       ; raw eval pred korekciou
+    cmp edx, EVAL_NONE
+    je .corr_done
+    mov eax, ebx
+    sub eax, edx                    ; error = best - raw_eval
+    cmp eax, 256
+    jle .corr2_hi_ok
+    mov eax, 256
+.corr2_hi_ok:
+    cmp eax, -256
+    jge .corr2_lo_ok
+    mov eax, -256
+.corr2_lo_ok:
+    shl eax, 4                      ; CP -> CP*16 (tabulka je CP*64)
+    movzx edx, word [rbp - 60]      ; prev_move (0 = root/null ply)
+    test edx, edx
+    jz .corr_done
+    shr edx, 6
+    and edx, 0x3F                   ; prev_to
+    lea rsi, [board]
+    movzx r9d, byte [rsi + rdx]
+    test r9d, r9d
+    jz .corr_done
+    mov esi, r9d
+    and esi, PIECE_MASK
+    dec esi                         ; typ - 1 (0..5)
+    shr r9d, 3                      ; farba (0/1)
+    imul r9d, r9d, 6
+    add esi, r9d                    ; figura 0..11
+    shl esi, 6
+    add esi, edx
+    lea r8, [corr2_history]
+
+    ; jemny decay bucketu (~3.1%), rovnako ako corr_history
+    mov ecx, dword [r8 + rsi*4]
+    mov edx, ecx
+    sar edx, 5
+    sub ecx, edx
+    add eax, ecx
+
+    ; clamp bucketu
+    cmp eax, 8192
+    jle .corr2_hi_store
+    mov eax, 8192
+.corr2_hi_store:
+    cmp eax, -8192
+    jge .corr2_store
+    mov eax, -8192
+.corr2_store:
+    mov dword [r8 + rsi*4], eax
+%endif
 .corr_done:
 
     mov eax, ebx

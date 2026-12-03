@@ -60,6 +60,9 @@ search_best_move:
     lea rdi, [corr_history]
     mov rcx, 2*1024
     rep stosd
+    lea rdi, [corr2_history]
+    mov rcx, 12*64
+    rep stosd
     ; nova pozicia/go: reset root ordering hintu z predch. iteracie
     mov dword [root_best_move], 0
 .skip_history_clear:

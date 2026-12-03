@@ -337,6 +337,35 @@ negamax:
     mov edx, dword [r8 + rax*4]
     sar edx, 6                      ; CP*64 -> CP
     add ecx, edx
+
+    ; countermove correction: podla figury a cieloveho policka predch. tahu
+    mov rax, [search_ply]
+    test rax, rax
+    jz .corr2_apply_done
+    lea rsi, [move_stack]
+    movzx r9d, word [rsi + rax*2 - 2]   ; prev_move (0 = root/null ply)
+    test r9d, r9d
+    jz .corr2_apply_done
+    mov edx, r9d
+    shr edx, 6
+    and edx, 0x3F                   ; prev_to
+    lea rsi, [board]
+    movzx r9d, byte [rsi + rdx]     ; tahajuca figura lezi na prev_to
+    test r9d, r9d
+    jz .corr2_apply_done
+    mov esi, r9d
+    and esi, PIECE_MASK
+    dec esi                         ; typ - 1 (0..5)
+    shr r9d, 3                      ; farba (0/1)
+    imul r9d, r9d, 6
+    add esi, r9d                    ; figura 0..11
+    shl esi, 6
+    add esi, edx
+    lea r8, [corr2_history]
+    mov edx, dword [r8 + rsi*4]
+    sar edx, 6                      ; CP*64 -> CP
+    add ecx, edx
+.corr2_apply_done:
 %endif
 .eval_ready:
     mov [rbp - 56], ecx             ; static eval (EVAL_NONE v sachu)

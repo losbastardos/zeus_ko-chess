@@ -171,6 +171,7 @@ countermoves:   resw 64*64      ; [prev_from][prev_to] -> quiet tah, ktory refut
 cont_history:   resd 64*64*64   ; [prev_to][from][to] 1-ply continuation history
 cont_history2:  resd 64*64*64   ; [prev2_to][from][to] 2-ply continuation history
 corr_history:   resd 2*1024     ; [side][hash&1023] eval correction (centipawns*64)
+corr2_history:  resd 12*64      ; [figura][prev_to] countermove eval correction (centipawns*64)
 move_stack:     resw 64         ; tah odohrany na danom ply (0 = null ply)
 eval_stack:     resd 64         ; static eval na kazdom ply (pre improving flag)
 root_best_move: resd 1          ; best move z predchadzajucej ID iteracie
