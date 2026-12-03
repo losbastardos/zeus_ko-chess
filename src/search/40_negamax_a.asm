@@ -488,9 +488,14 @@ negamax:
     mov byte [enpassant], 255
     call compute_hash
     inc qword [search_ply]
-    ; search: -negamax(depth-NULL_MOVE_R, -beta, -beta+1, allow_null=0)
+    ; adaptivna redukcia: R = NULL_MOVE_R + depth/6, t.j. depth - R
     mov rdi, [rbp - 8]
-    sub rdi, NULL_MOVE_R
+    mov rax, rdi
+    xor edx, edx
+    mov rcx, 6
+    div rcx                     ; rax = depth/6
+    lea rax, [rax + NULL_MOVE_R]
+    sub rdi, rax                ; depth - (NULL_MOVE_R + depth/6)
     mov rsi, [rbp - 24]
     neg rsi
     mov rdx, rsi
