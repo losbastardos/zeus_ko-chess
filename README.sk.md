@@ -72,17 +72,22 @@ cutechess-cli \
 
 Merané na statickom builde `v0.1.0`, 1 vlákno, TC 10+0.1:
 
-- **Rýchlosť:** ~720k NPS klasický eval (bench depth 13, Intel i5-3450);
-  ~87k NPS s experimentálnym H512 NNUE (lazy inkrementálny akumulátor).
-- **Sila:** ~2600-2700 Elo na škále Stockfish `UCI_Elo` (po 100 hrách:
-  +308 vs SF-2200 [84-13-3], +100 ± 72 vs SF-2600 [64-36], LOS 99.7 %).
-  Výrazne pod Arasanom 26 (~3350+): 0-3.5 % v gauntletoch.
+- **Rýchlosť:** ~700-870k NPS klasický eval (bench depth 13, Intel i5-3450);
+  ~118k NPS s experimentálnym H512 NNUE (inkrementálny akumulátor,
+  SSE4.1 delta updaty).
+- **Sila (poctivo, externe kalibrované):** výrazne pod Arasanom 26 (~3350+):
+  0-3.5 % v gauntletoch. Proti **Arasanu 19.2 (2016, klasická HCE éra)**:
+  2 % (0-96-4, 100 hier, TC 10+0.1) — t.j. odhad ~2400-2500 Elo
+  (CCRL-štýl škála). Skoršie čísla "2600-2700 na škále Stockfish `UCI_Elo`"
+  boli kalibrované voči obmedzeným úrovniam Stockfishu, čo je mäkká
+  referencia.
 
 Každá zmena ovplyvňujúca silu sa validuje cez **SPRT** (sequential probability
-ratio test, Fishtest štýl) a fixnú strength gate — žiadny merge bez verdiktu.
-Najsilnejšia konfigurácia je klasický eval; NNUE siete sa trénujú z výsledkov
-majstrovských partí (LumbrasGigaBase) a self-play dát, prvé výsledky sú blízko
-parity.
+ratio test, Fishtest štýl) alebo fixné 200-400 hier matche — žiadny merge bez
+verdiktu. Najsilnejšia konfigurácia je klasický eval; NNUE vetva sa buduje
+nanovo cez **distiláciu z vlastného klasického evalu** (tréning čisto
+z výsledkov partíí bol otestovaný a zamietnutý — signál je pri našom objeme
+dát príliš slabý/šumový).
 
 ## Screenshoty
 
