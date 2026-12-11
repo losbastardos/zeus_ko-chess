@@ -15,11 +15,6 @@ search_best_move:
 .sbm_single:
     mov rbx, rdi            ; odloz hlbku searchu pred volaniami
 
-%if ENABLE_PL_INFRA = 1
-    ; piece-list stav pre search cesty synchronizuj raz na root pozicii
-    call pl_rebuild_from_board
-%endif
-
     mov qword [nodes_searched], 0
     mov qword [prof_qnodes], 0
     mov qword [prof_evals], 0

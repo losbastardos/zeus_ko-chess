@@ -53,7 +53,6 @@ extern piece_chars, initial_board
 extern compute_hash
 extern pos_sync_from_board
 extern pos_piece_at_sq_bb
-extern pl_dirty
 extern msg_files, msg_files_len, msg_files_rev, msg_files_rev_len, msg_newline
 extern rank_char_buf, square_char_buf
 extern print_newline, print_panel_line
@@ -130,7 +129,6 @@ init_board:
     mov byte [halfmove], 0
     mov word [fullmove], 1
     mov byte [board_flip], 0
-    mov byte [pl_dirty], 1
     call pos_sync_from_board       ; M1: jednotny full sync entrypoint
     call compute_hash
     ret

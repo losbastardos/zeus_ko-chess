@@ -11,12 +11,6 @@
 %include "eval_tune.inc"
 %include "pst_tune.inc"
 
-%ifndef ENABLE_PL_INFRA
-%define ENABLE_PL_INFRA 1
-%endif
-%ifndef ENABLE_PL_INVARIANT
-%define ENABLE_PL_INVARIANT 0
-%endif
 
 ; Bitboard layout helper konstanty (infra vrstva; bez zmeny evaluacnej logiky).
 BB_SLOT_BYTES         equ 8
@@ -30,7 +24,6 @@ DEFAULT REL
 section .data
 
 global evaluate, eval_dbg_mg, eval_dbg_eg, eval_dbg_phase, eval_dbg_wk, eval_dbg_bk, eval_dbg_trop_w, eval_dbg_trop_b
-global eval_dbg_lp_lists_base, eval_dbg_lp_counts_base, eval_dbg_lp_counts, eval_dbg_lp_first
 global material_mg, material_eg, phase_weights
 eval_dbg_mg: dd 0
 eval_dbg_eg: dd 0
@@ -39,10 +32,6 @@ eval_dbg_wk: dd 0
 eval_dbg_bk: dd 0
 eval_dbg_trop_w: dd 0
 eval_dbg_trop_b: dd 0
-eval_dbg_lp_lists_base: dq 0
-eval_dbg_lp_counts_base: dq 0
-eval_dbg_lp_counts: times 12 db 0
-eval_dbg_lp_first: times 12 db 255
 
 ; ============================================================
 ; Passed pesiak masky — vystup pawn structure sekcie evaluate
@@ -176,7 +165,6 @@ extern moved_piece, captured_piece, promo_pieces
 extern bb_pieces, bb_side, bb_occ
 extern bb_knight_attacks, bb_king_zone2
 extern bb_attacks_bishop, bb_attacks_rook, bb_attacks_queen
-extern pl_lists, pl_counts, pl_dirty
 
 ; ============================================================
 ; MOB_BLOCK slot_off, typ, atk, outpost - mobilita jedneho typu figury
@@ -642,47 +630,23 @@ evaluate:
     mov rdx, [rax + rcx*8]
     mov [rbp - 88], rdx
 
-%if ENABLE_PL_INFRA = 1
-    cmp byte [pl_dirty], 0
-    jne .scan_board
-%if ENABLE_PL_INVARIANT = 1
-    lea rax, [pl_lists]
-    mov [eval_dbg_lp_lists_base], rax
-    lea rax, [pl_counts]
-    mov [eval_dbg_lp_counts_base], rax
-%endif
-    xor r10d, r10d          ; piece index 0..11
+    ; ---- hlavny piece scan: priama BB iteracia cez bb_pieces[12] ----
+    ; (piece-list infra odstranena; suma per-piece prispevkov je na
+    ; poradi iteracie nezavisla -> bit-exakt s povodnym list/board scanom)
+    xor r10d, r10d          ; slot 0..11
+    lea r11, [bb_pieces]
 
 .scan_piece_kind:
     cmp r10d, 12
     jge .scan_done
-    movzx r11d, byte [pl_counts + r10]
-%if ENABLE_PL_INVARIANT = 1
-    mov byte [eval_dbg_lp_counts + r10], r11b
-    mov byte [eval_dbg_lp_first + r10], 255
-%endif
-    test r11d, r11d
-    jz .scan_next_kind
-    mov dword [rbp - 104], r11d
-    mov r8, r10
-    shl r8, 4
-    lea rax, [pl_lists]
-    add r8, rax
-    mov [rbp - 120], r8
-    mov dword [rbp - 80], 0 ; index v zozname
+    mov r9, [r11 + r10*8]   ; maska figurok slotu
 
 .scan_piece_entry:
-    mov eax, dword [rbp - 80]
-    cmp eax, dword [rbp - 104]
-    jge .scan_next_kind
-    mov r8, [rbp - 120]
-    movzx r12d, byte [r8 + rax]
-%if ENABLE_PL_INVARIANT = 1
-    test eax, eax
-    jne .scan_after_first_dbg
-    mov byte [eval_dbg_lp_first + r10], r12b
-%endif
-.scan_after_first_dbg:
+    test r9, r9
+    jz .scan_next_kind
+    bsf r12, r9             ; policko figury
+    lea rax, [r9 - 1]
+    and r9, rax             ; zrus najnizsi bit masky
     mov r14d, r10d
     cmp r14d, 6
     jb .scan_piece_white
@@ -692,30 +656,8 @@ evaluate:
 .scan_piece_white:
     xor r13d, r13d
 .scan_piece_type:
-    inc r14d
+    inc r14d                ; typ figury 1..6
     jmp .piece_eval
-
-.scan_piece_continue:
-    inc dword [rbp - 80]
-    jmp .scan_piece_entry
-
-.scan_next_kind:
-    inc r10d
-    jmp .scan_piece_kind
-
-.scan_board:
-%endif
-    xor r12, r12            ; index policka
-
-.next_square:
-    lea rsi, [board]
-    movzx r13d, byte [rsi + r12]
-    test r13d, r13d
-    jz .skip_board
-
-    mov r14d, r13d
-    and r14d, PIECE_MASK    ; typ figury
-    and r13d, COLOR_MASK    ; farba (0 alebo BLACK=8)
 
 .piece_eval:
 
@@ -831,15 +773,16 @@ evaluate:
     inc dword [rbp - 40]
 
 .piece_eval_done:
-%if ENABLE_PL_INFRA = 1
-    cmp byte [pl_dirty], 0
-    je .scan_piece_continue
-%endif
 
-.skip_board:
-    inc r12
-    cmp r12, 64
-    jl .next_square
+    ; navrat do BB iteracie (register r8-r11 drzia slot/masku)
+    jmp .scan_piece_continue
+
+.scan_piece_continue:
+    jmp .scan_piece_entry
+
+.scan_next_kind:
+    inc r10d
+    jmp .scan_piece_kind
 
 .scan_done:
 
@@ -1635,23 +1578,19 @@ evaluate:
 .ppbb_done:
 
     ; --- veze: open/semi-open file, 7. rank ---
-    ; 3A loop fix: iteracny index drzat oddelene (r9d),
-    ; pomocne premenne pre bsf/rank nikdy nesmu prepisovat index.
-    mov r14d, 3                 ; white rooks (piece index)
+    ; BB iteracia: maska vezi v r8 (telo slucky ju neclobruje),
+    ; iteracny slot v r14d (3 = biele veze, 9 = cierne).
+    mov r14d, 3                 ; white rooks (bb_pieces slot)
 .rook_kind_loop:
-    movzx r11d, byte [pl_counts + r14]
-    test r11d, r11d
-    jz .rook_kind_done
-    mov eax, r14d
-    shl rax, 4                  ; 16B slot na piece kind
-    lea r8, [pl_lists]
-    add r8, rax
-    xor r9d, r9d                ; index v zozname 0..count-1
+    lea rax, [bb_pieces]
+    mov r8, [rax + r14*8]
 
 .rook_entry_loop:
-    cmp r9d, r11d
-    jge .rook_kind_done
-    movzx r12d, byte [r8 + r9]
+    test r8, r8
+    jz .rook_kind_done
+    bsf r12, r8                 ; policko veze
+    lea rax, [r8 - 1]
+    and r8, rax                 ; zrus najnizsi bit
     cmp r14d, 6
     jb .rook_white
     mov r13d, BLACK
@@ -1748,7 +1687,6 @@ evaluate:
     sub r15d, ROOK_BEHIND_PP
 
 .rook_next_entry:
-    inc r9d
     jmp .rook_entry_loop
 
 .rook_kind_done:

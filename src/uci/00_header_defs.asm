@@ -9,9 +9,6 @@
 
 %include "chess.inc"
 
-%ifndef ENABLE_PL_INVARIANT
-%define ENABLE_PL_INVARIANT 0
-%endif
 
 DEFAULT REL
 
@@ -174,18 +171,6 @@ uci_info_evaldiff_name_wk: db "wk", 0
 uci_info_evaldiff_name_bk: db "bk", 0
 uci_info_evaldiff_name_tropw: db "trop_w", 0
 uci_info_evaldiff_name_tropb: db "trop_b", 0
-%if ENABLE_PL_INVARIANT = 1
-uci_info_evaldiff_seen_base: db "info string evaldiff seen_base lists=", 0
-uci_info_evaldiff_seen_counts: db "info string evaldiff seen_counts", 0
-uci_info_evaldiff_seen_first: db "info string evaldiff seen_first", 0
-uci_info_evaldiff_direct_counts: db "info string evaldiff direct_counts", 0
-uci_info_evaldiff_direct_first: db "info string evaldiff direct_first", 0
-uci_info_evaldiff_counts_base: db " counts=", 0
-uci_info_evaldiff_idx_prefix: db " i", 0
-uci_info_evaldiff_eq: db "=", 0
-uci_info_evaldiff_slash: db "/", 0
-uci_info_evaldiff_sp: db " ", 0
-%endif
 uci_info_hashtest_ok: db "info string hashtest mismatches=0 plies=", 0
 uci_info_hashtest_bad: db "info string hashtest mismatch phase=", 0
 uci_info_hashtest_ply: db " ply=", 0
@@ -269,30 +254,10 @@ uci_last_iter_move: resd 1 ; posledny tah vrateny search_best_move v ID smycke
 tm_stability:   resd 1    ; mode 2: pocet po sebe iducich ID iteracii s rovnakym best move
 uci_eval_white_tmp: resd 1
 uci_eval_stm_tmp:   resd 1
-uci_evaldiff_saved_dirty: resb 1
-uci_evaldiff_pad: resb 3
 uci_evaldiff_list_score: resd 1
-uci_evaldiff_scan_score: resd 1
 uci_evaldiff_list_mg: resd 1
-uci_evaldiff_scan_mg: resd 1
 uci_evaldiff_list_eg: resd 1
-uci_evaldiff_scan_eg: resd 1
 uci_evaldiff_list_phase: resd 1
-uci_evaldiff_scan_phase: resd 1
-uci_evaldiff_list_wk: resd 1
-uci_evaldiff_scan_wk: resd 1
-uci_evaldiff_list_bk: resd 1
-uci_evaldiff_scan_bk: resd 1
-uci_evaldiff_list_tropw: resd 1
-uci_evaldiff_scan_tropw: resd 1
-uci_evaldiff_list_tropb: resd 1
-uci_evaldiff_scan_tropb: resd 1
-%if ENABLE_PL_INVARIANT = 1
-uci_evaldiff_lists_base_lo: resd 1
-uci_evaldiff_lists_base_hi: resd 1
-uci_evaldiff_counts_base_lo: resd 1
-uci_evaldiff_counts_base_hi: resd 1
-%endif
 uci_hashtest_plies:      resd 1
 uci_hashtest_phase:      resd 1
 uci_hashtest_flag:       resd 1
@@ -359,7 +324,6 @@ extern root_diag_flag, root_diag_nodes, root_diag_pv0
 extern trace_white_enable
 extern prof_allprune
 extern make_move, unmake_move, tt_probe
-extern pl_rebuild_from_board, pl_dirty, pl_lists, pl_counts
 extern captured_piece
 extern filter_legal_moves
 extern pv_moves, pv_moves_len

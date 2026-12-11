@@ -20,7 +20,6 @@ extern piece_chars
 extern compute_hash, init_hash_history, record_hash
 extern parse_int
 extern pos_sync_from_board
-extern pl_dirty
 extern print_number
 
 section .rodata
@@ -404,7 +403,6 @@ parse_fen_string:
     call compute_hash
     call init_hash_history
     call record_hash
-    mov byte [pl_dirty], 1
 
     xor rax, rax
     jmp .done

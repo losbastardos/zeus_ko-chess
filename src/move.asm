@@ -18,7 +18,6 @@ global parse_user_move, find_move, apply_move, apply_move_search
 extern board, side, move_buf, move_list, move_count
 extern promo_pieces, moved_piece, captured_piece
 extern pos_sync_move_delta
-extern pl_dirty
 extern nnue3_epoch
 
 ; ============================================================
@@ -93,7 +92,6 @@ find_move:
 ; Ulozi moved_piece a captured_piece pre update_position_state
 ; ============================================================
 apply_move:
-    mov byte [pl_dirty], 1
     inc qword [nnue3_epoch]      ; lazy NNUE3 acc: board zmena mimo search
     jmp apply_move_impl
 

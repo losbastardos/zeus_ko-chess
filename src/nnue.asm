@@ -1022,7 +1022,7 @@ nnue3_ensure:
     push r15
     ; p = undo_sp/256, clamp 63
     mov rbx, [undo_sp]
-    shr rbx, 8
+    shr rbx, 4
     cmp rbx, 63
     jbe .p_ok
     mov rbx, 63
@@ -1068,7 +1068,7 @@ nnue3_ensure:
     jae .mark
     ; entry k-1 (index r13): king tah -> refresh aktualnej pozicie
     mov rax, r13
-    shl rax, 8
+    shl rax, 4
     lea r14, [undo_stack]
     add r14, rax                 ; r14 = undo entry
     movzx eax, byte [r14 + 3]    ; moved_piece
