@@ -61,8 +61,8 @@ aktuálneho ťahu. Aktuálne `from` už pokrýva hlavná history tabuľka, preto
 kompaktnej variante neopakuje.
 
 Lookup a update musia používať identickú funkciu/makro na výpočet indexu. Kód
-figúry sa odvodí z jej bajtu na šachovnici pred vykonaním predchádzajúceho ťahu;
-farba je súčasťou kódu. Pri implementácii sa overí reprezentácia `prev_move` po
+figúry sa odvodí z jej bajtu na políčku `prev_to` po vykonaní predchádzajúceho
+ťahu; farba je súčasťou kódu. Pri implementácii sa overí reprezentácia `prev_move` po
 null-move a na root. Neplatný alebo chýbajúci predchádzajúci ťah sa nesmie
 indexovať ako skutočná figúra; použije sa rovnaký guard vzor ako pri countermove.
 
