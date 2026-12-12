@@ -1422,6 +1422,7 @@ evaluate:
     and rbx, 7                  ; file
     mov rcx, rdx
     shr rcx, 3                  ; rank
+    mov r13d, ecx               ; rank zachovany cez TAPERW (ecx residue fix)
     lea rsi, [hi_rank_masks]
     mov rsi, [rsi + rcx*8]
     ; scaling realizovatelnosti: bonus *= r / (7*KINGDIST + 4*BLOCK)
@@ -1478,7 +1479,8 @@ evaluate:
     add r15d, eax
 .ppbw_king_done:
     ; --- E3: blocked passer malus (stop obsadene ciernou figuroU) ---
-    lea eax, [rcx + 1]
+    ; rank z r13d — ecx po TAPERW obsahuje residue 24, nie rank
+    lea eax, [r13d + 1]
     shl eax, 3
     add eax, ebx                ; stop sq = pesiak + 1 rank
     lea rdi, [board]
@@ -1505,6 +1507,7 @@ evaluate:
     and rbx, 7                  ; file
     mov rcx, rdx
     shr rcx, 3                  ; rank
+    mov r13d, ecx               ; rank zachovany cez TAPERW (ecx residue fix)
     lea rsi, [lo_rank_masks]
     mov rsi, [rsi + rcx*8]
     ; cesta = lo ranks & file
@@ -1561,7 +1564,8 @@ evaluate:
     sub r15d, eax
 .ppbb_king_done:
     ; --- E3: blocked passer malus (stop obsadene bielou figuroU) ---
-    lea eax, [rcx - 1]
+    ; rank z r13d — ecx po TAPERW obsahuje residue 24, nie rank
+    lea eax, [r13d - 1]
     shl eax, 3
     add eax, ebx                ; stop sq = pesiak - 1 rank
     lea rdi, [board]
