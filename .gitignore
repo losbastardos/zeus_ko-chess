@@ -68,6 +68,7 @@ net2.nnue
 net2.nnue.bak
 tests/tuning/sprt_env/chess-sprt
 .superpowers/
+.worktrees/
 
 # interna dokumentacia (plany, experimenty, session logy) — neposielat do gitu
 docs/superpowers/
