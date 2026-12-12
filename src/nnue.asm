@@ -725,15 +725,34 @@ nnue3_refresh_persp:
 ; ============================================================
 nnue3_fill_row:
     mov r11, rdi                 ; dest base
-    mov ecx, r13d
-.bias:
-    movsx eax, word [rsi]
-    mov dword [rdi], eax
-    add rsi, 2
-    add rdi, 4
-    dec ecx
-    jnz .bias
     xor edx, edx                 ; i
+    ; bias: SSE4.1, 4 prvky/iter (pmovsxwd i16 -> i32, dest slot je 16B align)
+    xor ecx, ecx
+.bias8:
+    mov eax, r13d
+    sub eax, ecx
+    cmp eax, 8
+    jl .bias4
+    pmovsxwd xmm0, [rsi + rcx*2]
+    pmovsxwd xmm1, [rsi + rcx*2 + 8]
+    movdqa [rdi + rcx*4], xmm0
+    movdqa [rdi + rcx*4 + 16], xmm1
+    add ecx, 8
+    jmp .bias8
+.bias4:
+    cmp eax, 4
+    jl .bias_t
+    pmovsxwd xmm0, [rsi + rcx*2]
+    movdqa [rdi + rcx*4], xmm0
+    add ecx, 4
+    jmp .bias8
+.bias_t:
+    cmp ecx, r13d
+    jae .rows
+    movsx eax, word [rsi + rcx*2]
+    mov [rdi + rcx*4], eax
+    inc ecx
+    jmp .bias_t
 .rows:
     cmp edx, r9d
     jae .done
@@ -741,13 +760,34 @@ nnue3_fill_row:
     imul rax, r13                ; idx*H
     lea rsi, [r8 + rax]
     xor ecx, ecx
-.mac:
+.mac8:
+    mov eax, r13d
+    sub eax, ecx
+    cmp eax, 8
+    jl .mac4
+    pmovsxbd xmm0, [rsi + rcx]
+    pmovsxbd xmm1, [rsi + rcx + 4]
+    paddd xmm0, [r11 + rcx*4]
+    paddd xmm1, [r11 + rcx*4 + 16]
+    movdqa [r11 + rcx*4], xmm0
+    movdqa [r11 + rcx*4 + 16], xmm1
+    add ecx, 8
+    jmp .mac8
+.mac4:
+    cmp eax, 4
+    jl .mac_t
+    pmovsxbd xmm0, [rsi + rcx]
+    paddd xmm0, [r11 + rcx*4]
+    movdqa [r11 + rcx*4], xmm0
+    add ecx, 4
+    jmp .mac8
+.mac_t:
     cmp ecx, r13d
     jae .mac_done
     movsx eax, byte [rsi + rcx]
     add dword [r11 + rcx*4], eax
     inc ecx
-    jmp .mac
+    jmp .mac_t
 .mac_done:
     inc edx
     jmp .rows
@@ -815,9 +855,10 @@ nnue3_walk_step:
     push r14
     push r15
     push rbp
-    sub rsp, 88
+    sub rsp, 104
     ; lokalne: 0 from, 4 to, 8 flags, 12 moved, 16 added, 20 captured,
-    ; 24 idx_add[2], 32 idx_sub[2], 40 idx_cap[2], 48 src, 56 dst, 64 H, 68 F*H
+    ; 24 idx_add[2], 32 idx_sub[2], 40 idx_cap[2], 48 src, 56 dst,
+    ; 68 F*H, 72/84 per-p delta offsety (add/sub/cap, 12B per p)
     mov [rsp + 48], rsi
     mov [rsp + 56], rdx
     movzx eax, byte [rdi + 0]
@@ -889,17 +930,38 @@ nnue3_walk_step:
     inc ebp
     jmp .ws_idx_loop
 .ws_prep:
-    mov eax, [nnue3_H]
-    mov [rsp + 64], eax
-    mov ecx, eax
+    mov r13d, [nnue3_H]          ; H v registri, nie v [rsp+64] kazdu iter
+    mov ecx, r13d
     shl ecx, 2
     mov r14, [nnue3_base]
     lea r15, [r14 + 32]
     add r15, rcx                 ; r15 = W1s
     mov eax, NNUE3_F
-    imul eax, dword [rsp + 64]   ; F*H
-    mov [rsp + 68], eax
+    imul eax, r13d
+    mov [rsp + 68], eax          ; F*H
+    ; --- per-predpocet delta offsetov (idx * H) pre obe perspektivy ---
+    ; layout: [rsp+72+p*12] = add_off, +4 = sub_off, +8 = cap_off (-1 = none)
+    xor ebp, ebp
+.ws_off_loop:
+    cmp ebp, 2
+    jae .ws_rows
+    lea rdx, [rbp + rbp*2]       ; p*3 (12B polozky)
+    mov ecx, [rsp + 24 + rbp*4]
+    imul ecx, r13d
+    mov [rsp + 72 + rdx*4], ecx
+    mov ecx, [rsp + 32 + rbp*4]
+    imul ecx, r13d
+    mov [rsp + 76 + rdx*4], ecx
+    mov ecx, [rsp + 40 + rbp*4]
+    test ecx, ecx
+    js .ws_cap_neg
+    imul ecx, r13d
+.ws_cap_neg:
+    mov [rsp + 80 + rdx*4], ecx
+    inc ebp
+    jmp .ws_off_loop
     ; --- 4 riadky: dst = src + W1[add] - W1[sub] (- W1[cap]) ---
+.ws_rows:
     xor ebx, ebx                 ; row 0..3
 .ws_row_loop:
     cmp ebx, 4
@@ -912,51 +974,71 @@ nnue3_walk_step:
     mov ecx, [rsp + 68]
     imul ecx, edx
     lea rbp, [r15 + rcx]
+    ; delta riadky z predpocitanych offsetov
+    lea rdx, [rax + rax*2]       ; p*3
+    mov ecx, [rsp + 72 + rdx*4]
+    lea r9, [rbp + rcx]          ; add riadok
+    mov ecx, [rsp + 76 + rdx*4]
+    lea r10, [rbp + rcx]         ; sub riadok
+    xor r11d, r11d
+    mov ecx, [rsp + 80 + rdx*4]
+    test ecx, ecx
+    js .ws_nocap
+    lea r11, [rbp + rcx]         ; cap riadok
+.ws_nocap:
     ; offset riadku v slote: p*2048 + rola*4096
     mov ecx, eax
     shl ecx, 11
-    mov r8d, edx
-    shl r8d, 12
-    add ecx, r8d
+    mov edx, ebx
+    shr edx, 1
+    shl edx, 12
+    add ecx, edx
     mov rsi, [rsp + 48]
-    add rsi, rcx                 ; src riadok
+    add rsi, rcx                 ; src riadok (16B align: slot align 64)
     mov rdi, [rsp + 56]
     add rdi, rcx                 ; dst riadok
-    ; ptr delt (idx * H)
-    mov ecx, [rsp + 24 + rax*4]
-    imul ecx, [rsp + 64]
-    lea r9, [rbp + rcx]          ; add riadok
-    mov ecx, [rsp + 32 + rax*4]
-    imul ecx, [rsp + 64]
-    lea r10, [rbp + rcx]         ; sub riadok
-    xor r11d, r11d               ; 0 = bez cap riadku
-    mov ecx, [rsp + 40 + rax*4]
-    test ecx, ecx
-    js .ws_nocap
-    imul ecx, [rsp + 64]
-    lea r11, [rbp + rcx]         ; cap riadok
-.ws_nocap:
     xor ecx, ecx
     test r11, r11                ; 64-bit test! (32-bit by testoval bit 31 ptr)
     jz .ws_l0
 .ws_l1:                          ; s cap: dst = src + add - sub - cap
-    mov eax, [rsp + 64]
+    mov eax, r13d
     sub eax, ecx
+    cmp eax, 8
+    jl .ws_l1q
+    ; 2 xmm bloky naraz = 8 prvkov na jednu kontrolu slucky
+    movdqa xmm0, [rsi + rcx*4]
+    movdqa xmm2, [rsi + rcx*4 + 16]
+    pmovsxbd xmm1, [r9 + rcx]
+    paddd xmm0, xmm1
+    pmovsxbd xmm1, [r9 + rcx + 4]
+    paddd xmm2, xmm1
+    pmovsxbd xmm1, [r10 + rcx]
+    psubd xmm0, xmm1
+    pmovsxbd xmm1, [r10 + rcx + 4]
+    psubd xmm2, xmm1
+    pmovsxbd xmm1, [r11 + rcx]
+    psubd xmm0, xmm1
+    pmovsxbd xmm1, [r11 + rcx + 4]
+    psubd xmm2, xmm1
+    movdqa [rdi + rcx*4], xmm0
+    movdqa [rdi + rcx*4 + 16], xmm2
+    add ecx, 8
+    jmp .ws_l1
+.ws_l1q:                         ; 4-prvkovy blok
     cmp eax, 4
     jl .ws_l1t
-    ; K5: SSE4.1 — 4 dwordy naraz (pmovsxbd 4x i8 -> 4x i32)
-    movdqu xmm0, [rsi + rcx*4]
+    movdqa xmm0, [rsi + rcx*4]
     pmovsxbd xmm1, [r9 + rcx]
     paddd xmm0, xmm1
     pmovsxbd xmm1, [r10 + rcx]
     psubd xmm0, xmm1
     pmovsxbd xmm1, [r11 + rcx]
     psubd xmm0, xmm1
-    movdqu [rdi + rcx*4], xmm0
+    movdqa [rdi + rcx*4], xmm0
     add ecx, 4
     jmp .ws_l1
 .ws_l1t:                         ; scalar zvysok (H % 4)
-    cmp ecx, [rsp + 64]
+    cmp ecx, r13d
     jae .ws_row_next
     mov eax, [rsi + rcx*4]
     movsx edx, byte [r9 + rcx]
@@ -969,20 +1051,37 @@ nnue3_walk_step:
     inc ecx
     jmp .ws_l1t
 .ws_l0:                          ; bez cap
-    mov eax, [rsp + 64]
+    mov eax, r13d
     sub eax, ecx
+    cmp eax, 8
+    jl .ws_l0q
+    movdqa xmm0, [rsi + rcx*4]
+    movdqa xmm2, [rsi + rcx*4 + 16]
+    pmovsxbd xmm1, [r9 + rcx]
+    paddd xmm0, xmm1
+    pmovsxbd xmm1, [r9 + rcx + 4]
+    paddd xmm2, xmm1
+    pmovsxbd xmm1, [r10 + rcx]
+    psubd xmm0, xmm1
+    pmovsxbd xmm1, [r10 + rcx + 4]
+    psubd xmm2, xmm1
+    movdqa [rdi + rcx*4], xmm0
+    movdqa [rdi + rcx*4 + 16], xmm2
+    add ecx, 8
+    jmp .ws_l0
+.ws_l0q:
     cmp eax, 4
     jl .ws_l0t
-    movdqu xmm0, [rsi + rcx*4]
+    movdqa xmm0, [rsi + rcx*4]
     pmovsxbd xmm1, [r9 + rcx]
     paddd xmm0, xmm1
     pmovsxbd xmm1, [r10 + rcx]
     psubd xmm0, xmm1
-    movdqu [rdi + rcx*4], xmm0
+    movdqa [rdi + rcx*4], xmm0
     add ecx, 4
     jmp .ws_l0
 .ws_l0t:                         ; scalar zvysok
-    cmp ecx, [rsp + 64]
+    cmp ecx, r13d
     jae .ws_row_next
     mov eax, [rsi + rcx*4]
     movsx edx, byte [r9 + rcx]
@@ -996,7 +1095,7 @@ nnue3_walk_step:
     inc ebx
     jmp .ws_row_loop
 .ws_done:
-    add rsp, 88
+    add rsp, 104
     pop rbp
     pop r15
     pop r14

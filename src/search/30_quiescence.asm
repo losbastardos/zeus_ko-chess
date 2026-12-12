@@ -238,11 +238,15 @@ quiescence:
     cmp rcx, r15
     jge .qs_done
 
-    ; --- STOP CHECK medzi tahmi (UCI stop / smp stop / hard limit) ---
-    ; navrat 0 (ako existujuci abort na vstupe uzla), bez TT store
-    call check_time
+    ; --- STOP CHECK medzi tahmi (inline vlajky, bez plneho check_time) ---
+    ; navrat 0 (ako existujuci abort na vstupe uzla), bez TT store;
+    ; hard limit/movetime a stdin polling riesi check_time na vstupe uzla
+    cmp byte [uci_stop_flag], 0
+    jne .qs_stop_between
+    call smp_check_stop
     test eax, eax
     jz .qs_stop_check_done
+.qs_stop_between:
     mov byte [uci_stop_flag], 1
     xor eax, eax
     jmp .qs_exit

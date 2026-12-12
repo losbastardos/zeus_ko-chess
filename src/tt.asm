@@ -29,6 +29,7 @@ section .text
 global tt_init, tt_clear, tt_probe, tt_store, lmr_reduction, tt_generation
 
 extern tt_base, tt_bytes, tt_mask, lmr_table
+extern uci_threads
 
 ; ============================================================
 ; tt_init - alokuje TT podla velkosti v MB
@@ -259,7 +260,13 @@ tt_store:
     or al, cl                     ; flag (bity 0-1) + vek (bity 2-3)
     mov byte [r11 + 11], al
     mov dword [r11 + 12], edx
+    ; mfence len pri SMP (Threads > 1): bez helperov nikto nezviera TT
+    ; z ineho jadra/procesu, store buffer ordering staci. smp_child_count
+    ; nie je bezpecny flag (child COW kopie ho vidi nizsi) -> uci_threads.
+    cmp dword [uci_threads], 1
+    jle .no_fence
     mfence
+.no_fence:
     mov [r11], rdi
 
 .done:

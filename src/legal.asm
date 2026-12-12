@@ -108,8 +108,9 @@ filter_legal_moves:
     push r13
     push r14
     push r15
+    push rbp                ; rbp pouzivame ako cache move_count
 
-    sub rsp, 16             ; [rsp] = from, [rsp+8] = pin maska
+    sub rsp, 24             ; [rsp] = from, [rsp+8] = pin maska (+8B pad, 16B align)
 
     call compute_pin_mask
     mov [rsp + 8], rax
@@ -119,10 +120,13 @@ filter_legal_moves:
     jz .pins_ready
     mov qword [rsp + 8], -1  ; v sachu vsetky tahy cez plnu kontrolu
 .pins_ready:
+    ; rbp = cachovany move_count (callees filter_apply_move /
+    ; is_square_attacked_bb ho zachovavaju cez push/pop pary) —
+    ; nemusime ho nacitavat z pamate kazdu iteraciu slucky
+    movzx ebp, word [move_count]
     xor rcx, rcx            ; index i
 .loop:
-    movzx rdx, word [move_count]
-    cmp rcx, rdx
+    cmp rcx, rbp
     jge .done
 
     lea rsi, [move_list]
@@ -215,12 +219,11 @@ filter_legal_moves:
 .remove:
     ; nelegalny: odstran zo zoznamu (move_list je nezavisly od board)
     lea rsi, [move_list]
-    movzx rdx, word [move_count]
-    dec rdx
-    mov [move_count], dx
-    cmp rcx, rdx
+    dec ebp                 ; zniz aj cache (pocet platnych tahov)
+    mov [move_count], bp
+    cmp rcx, rbp
     je .remove_done         ; ak posledny, iba zniz pocet
-    movzx r8, word [rsi + rdx*2]
+    movzx r8, word [rsi + rbp*2]
     mov [rsi + rcx*2], r8w
 .remove_done:
     mov rbx, [rsp]          ; obnov from (king check ho prepisal na side)
@@ -228,8 +231,9 @@ filter_legal_moves:
     jmp .loop               ; neinkrementuj, skontroluj swapped move
 
 .done:
-    add rsp, 16
+    add rsp, 24
 
+    pop rbp
     pop r15
     pop r14
     pop r13

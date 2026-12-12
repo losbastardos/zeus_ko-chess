@@ -11,6 +11,10 @@
 %include "eval_tune.inc"
 %include "pst_tune.inc"
 
+; DEBUG dump do eval_dbg_* v horucej ceste evaluate (0 = vypnuty)
+%ifndef EVAL_DEBUG_DUMP
+%define EVAL_DEBUG_DUMP 0
+%endif
 
 ; Bitboard layout helper konstanty (infra vrstva; bez zmeny evaluacnej logiky).
 BB_SLOT_BYTES         equ 8
@@ -275,6 +279,44 @@ extern bb_attacks_bishop, bb_attacks_rook, bb_attacks_queen
 %endmacro
 
 ; ============================================================
+; DIV24M - eax (signed) / 24 -> eax, trunc k nule (ako idiv)
+;   magic: M = ceil(2^35/24), q = (abs(x)*M) >> 35, spat znamienko
+;   (presne pre cely int32 rozsah okrem INT_MIN, ten sa v eval nevyskytuje)
+;   Clobber: eax, ecx, edx
+; ============================================================
+%macro DIV24M 0
+    mov ecx, eax
+    sar ecx, 31                 ; sign maska (0 / -1)
+    xor eax, ecx
+    sub eax, ecx                ; abs(x)
+    mov edx, 0x55555556
+    imul rdx, rax               ; rdx = abs(x) * M (64-bit)
+    shr rdx, 35
+    mov eax, edx
+    xor eax, ecx
+    sub eax, ecx                ; trunc(x/24)
+    mov ecx, 24                 ; kompatibilny residue: stary idiv nechal ecx=24
+%endmacro
+
+; ============================================================
+; DIV288M - eax (signed) / 288 -> eax, trunc k nule (ako idiv)
+;   magic: M = ceil(2^40/288), q = (abs(x)*M) >> 40
+;   Clobber: eax, edx, r11 (rcx zachovane)
+; ============================================================
+%macro DIV288M 0
+    mov r11d, eax
+    sar r11d, 31                ; sign maska
+    xor eax, r11d
+    sub eax, r11d               ; abs(x)
+    mov rdx, 0xE38E38E4
+    imul rdx, rax               ; rdx = abs(x) * M (64-bit)
+    shr rdx, 40
+    mov eax, edx
+    xor eax, r11d
+    sub eax, r11d               ; trunc(x/288)
+%endmacro
+
+; ============================================================
 ; TAPERW mg, eg - tapered vaha do eax
 ;   eax = (mg*phase + eg*(24-phase)) / 24, phase = [rbp-56]
 ;   Clobber: eax, ecx, edx
@@ -287,9 +329,7 @@ extern bb_attacks_bishop, bb_attacks_rook, bb_attacks_queen
     sub edx, ecx
     imul edx, %2
     add eax, edx
-    cdq
-    mov ecx, 24
-    idiv ecx
+    DIV24M
 %endmacro
 
 ; ============================================================
@@ -407,22 +447,15 @@ eval_passed_scale:
     push rdi
     push rdx                    ; [rsp] = promotion sq
     ; --- blk (0..4): volne policka cesty v stvrtinach ---
-    popcnt r11, rsi             ; pocet policok cesty (>= 1)
-    mov r9, rsi
-    xor r10d, r10d              ; volne policka
-.blk_loop:
-    test r9, r9
-    jz .blk_done
-    bsf rdi, r9
-    btr r9, rdi
-    lea rax, [board]
-    cmp byte [rax + rdi], EMPTY
-    jne .blk_loop
-    inc r10d
-    jmp .blk_loop
-.blk_done:
-    imul r10d, r10d, 4
-    mov eax, r10d
+    ; blk = popcnt(path & ~bb_occ) * 4 / popcnt(path) — bez board[] loopu
+    popcnt r11, rsi             ; pocet policok cesty (delitel)
+    mov r10, rsi
+    lea rax, [bb_occ]
+    and r10, [rax]              ; obsadene policka cesty
+    popcnt r10, r10
+    mov eax, r11d
+    sub eax, r10d               ; volne policka
+    shl eax, 2                  ; *4
     xor edx, edx
     div r11d                    ; eax = blk
     mov r9d, eax
@@ -1047,6 +1080,7 @@ evaluate:
     imul eax, eax, TROPISM_SCALE
     sub r15d, eax               ; cierny profituje (penalty pre bieleho)
 
+%if EVAL_DEBUG_DUMP = 1
     ; DEBUG dump
     mov [eval_dbg_mg], r15d
     mov eax, [rbp - 48]
@@ -1061,6 +1095,7 @@ evaluate:
     mov [eval_dbg_trop_w], eax
     mov eax, [rbp - 76]
     mov [eval_dbg_trop_b], eax
+%endif
 
     ; --- tapered interpolacia: skore = (mg*phase + eg*(24-phase)) / 24 ---
     mov eax, [rbp - 48]         ; eg
@@ -1070,9 +1105,7 @@ evaluate:
     mov edx, r15d               ; mg
     imul edx, [rbp - 56]        ; mg * phase
     add eax, edx
-    cdq
-    mov ecx, 24
-    idiv ecx
+    DIV24M
     mov r15d, eax               ; tapered skore do r15 (dalsie termy pripocitavaju)
 
     ; --- bishop pair ---
@@ -1099,6 +1132,7 @@ evaluate:
     shl rax, 6                        ; *64B zaznam
     lea rsi, [pawn_hash]
     add rsi, rax
+    mov [rbp - 104], rsi              ; pointer na zaznam aj pre store fazu (miss)
     cmp [rsi], r12
     jne .ph_miss
     cmp [rsi + 8], r13
@@ -1385,20 +1419,11 @@ evaluate:
 
 .cpp_done:
 
-    ; uloz do pawn hash: wp/bp kluc, tapered prispevok (delta r15), passed masky
+    ; uloz do pawn hash: pointer na zaznam z lookup fazy (rovnaky index),
+    ; wp/bp kluc, tapered prispevok (delta r15), passed masky
+    mov rsi, [rbp - 104]
     mov r12, [rbp - 8]
     mov r13, [rbp - 16]
-    mov rax, r12
-    mov rcx, r13
-    rol rcx, 32
-    xor rax, rcx
-    mov rcx, rax
-    shr rcx, 16
-    xor rax, rcx
-    and rax, 0xFFFF
-    shl rax, 6
-    lea rsi, [pawn_hash]
-    add rsi, rax
     mov [rsi], r12
     mov [rsi + 8], r13
     mov eax, r15d
@@ -1440,9 +1465,7 @@ evaluate:
     add r10d, PASSED_BASE       ; bonus
     imul r10d, r9d              ; bonus * r
     mov eax, r10d
-    xor edx, edx
-    mov r11d, 7*PASSED_KINGDIST_SCALE + 4*PASSED_BLOCK_SCALE
-    div r11d                    ; eax = bonus * r / 288
+    DIV288M                     ; eax = bonus * r / 288
     add r15d, eax
     ; --- E3: vlastny kral blizko passera (chebyshev <= 2 od pesiaka/stop) ---
     ; rbx = file, rcx = rank passera
@@ -1525,9 +1548,7 @@ evaluate:
     add r10d, PASSED_BASE       ; bonus
     imul r10d, r9d              ; bonus * r
     mov eax, r10d
-    xor edx, edx
-    mov r11d, 7*PASSED_KINGDIST_SCALE + 4*PASSED_BLOCK_SCALE
-    div r11d                    ; eax = bonus * r / 288
+    DIV288M                     ; eax = bonus * r / 288
     sub r15d, eax
     ; --- E3: vlastny kral blizko passera (chebyshev <= 2 od pesiaka/stop) ---
     ; rbx = file, rcx = rank passera
