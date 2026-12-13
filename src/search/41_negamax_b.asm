@@ -394,7 +394,7 @@
 .cutoff_hist_store:
     mov dword [r9 + rdi*4], esi
 
-    ; continuation history [prev_to][from][to] += depth^2 (quiet cutoff)
+    ; continuation history [prev_piece][prev_to][cur_type][cur_to] += depth^2
     mov r9, [search_ply]
     test r9, r9
     jz .cutoff_cont_done
@@ -402,20 +402,10 @@
     movzx edx, word [rdx + r9*2 - 2]
     test edx, edx
     jz .cutoff_cont_done
-    shr edx, 6
-    and edx, 0x3F                ; prev to
-    shl edx, 12                  ; prev_to * 4096
-    mov edi, eax
-    and edi, 0x3F                ; from
-    shl edi, 6
-    add edx, edi
-    mov edi, eax
-    shr edi, 6
-    and edi, 0x3F                ; to
-    add edx, edi
+    CONT1_HISTORY_INDEX edx, edx, r9d, r10d, r11
     lea r9, [cont_history]
     mov esi, dword [r9 + rdx*4]
-    mov edi, dword [rbp - 8]     ; depth
+    mov edi, dword [rbp - 8]
     imul edi, edi
     add esi, edi
     cmp esi, 40000

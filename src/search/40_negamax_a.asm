@@ -695,19 +695,9 @@ negamax:
     add edx, 45000               ; pod killerom, nad history
 
 .key_cont_history:
-    ; 1-ply continuation history bonus: [prev_to][from][to]
+    ; 1-ply continuation history bonus: [prev_piece][prev_to][cur_type][cur_to]
     movzx edi, word [rbp - 60]
-    shr edi, 6
-    and edi, 0x3F                ; prev to
-    shl edi, 12                  ; prev_to * 4096
-    mov r9d, eax
-    and r9d, 0x3F                ; from
-    shl r9d, 6
-    add edi, r9d
-    mov r9d, eax
-    shr r9d, 6
-    and r9d, 0x3F                ; to
-    add edi, r9d
+    CONT1_HISTORY_INDEX edi, edi, r9d, r10d, r11
     lea r9, [cont_history]
     mov esi, dword [r9 + rdi*4]
     sar esi, 2                   ; 1/4 vahy, nech neprebije history/killer/CM

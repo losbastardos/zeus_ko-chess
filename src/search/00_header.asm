@@ -73,6 +73,48 @@ DEFAULT REL
 %define ENABLE_SEE_AUDIT 0
 %endif
 
+; Index [prev_piece][prev_to][cur_type][cur_to] (revizia po K6 gate FAIL).
+; Vstup: eax = aktualny tah, %1 = prev_move, %2 = edi/edx index,
+; %3 = r9d, %4 = docasny 32-bit register, %5 = 64-bit board base.
+%macro CONT1_HISTORY_INDEX 5
+    mov %2, %1
+    shr %2, 6
+    and %2, 0x3F                ; prev_to
+    lea %5, [board]
+%ifidn %2, edi
+    movzx %4, byte [%5 + rdi]
+%elifidn %2, edx
+    movzx %4, byte [%5 + rdx]
+%else
+    %error "CONT1_HISTORY_INDEX out must be edi or edx"
+%endif
+    mov %3, %4
+    dec %3
+    and %3, 7
+    and %4, 8
+    imul %4, 3
+    shr %4, 2
+    add %3, %4                  ; prev_piece: biela 0..5, cierna 6..11
+    shl %3, 6                   ; prev_piece * 64
+    add %2, %3                  ; + prev_to
+    imul %2, %2, 384            ; * cur_type(6) * cur_to(64)
+    mov %3, eax
+    and %3, 0x3F                ; cur_from
+%ifidn %3, r9d
+    movzx %4, byte [%5 + r9]
+%else
+    %error "CONT1_HISTORY_INDEX tmp1 must be r9d"
+%endif
+    and %4, 7
+    dec %4                      ; cur_type 0..5, farba je v prev_piece
+    shl %4, 6
+    add %2, %4
+    mov %3, eax
+    shr %3, 6
+    and %3, 0x3F
+    add %2, %3                  ; + cur_to
+%endmacro
+
 UNDO_ENTRY_SIZE      equ 16
 
 ; Search pruning konstanty (E9)
@@ -129,7 +171,7 @@ killers:        resd 2*64       ; dva killer tahy na kazdy ply
 history:        resd 2*64*64    ; [side][from][to] history heuristic
 cap_history:    resd 6*64*6     ; [figura][to][obet] capture history heuristic
 countermoves:   resw 64*64      ; [prev_from][prev_to] -> quiet tah, ktory refutoval
-cont_history:   resd 64*64*64   ; [prev_to][from][to] 1-ply continuation history
+cont_history:   resd 12*64*6*64 ; [prev_piece][prev_to][cur_type][cur_to]
 cont_history2:  resd 64*64*64   ; [prev2_to][from][to] 2-ply continuation history
 corr_history:   resd 2*1024     ; [side][hash&1023] eval correction (centipawns*64)
 corr2_history:  resd 12*64      ; [figura][prev_to] countermove eval correction (centipawns*64)

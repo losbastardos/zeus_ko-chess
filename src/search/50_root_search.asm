@@ -47,7 +47,7 @@ search_best_move:
     mov rcx, 64*64/2          ; slova -> po dvoch v dworde
     rep stosd
     lea rdi, [cont_history]
-    mov rcx, 64*64*64
+    mov rcx, 12*64*6*64
     rep stosd
     lea rdi, [cont_history2]
     mov rcx, 64*64*64
