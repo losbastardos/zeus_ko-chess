@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Odstrániť zamietnuté K1/K2 bez straty delta 129, uložiť overený speed pack a izolovane otestovať kompaktnú continuation history `[prev_piece][prev_to][cur_to]`.
+**Goal:** Odstrániť zamietnuté K1/K2 bez straty delta 129, uložiť overený speed pack a izolovane otestovať kompaktnú continuation history `[prev_piece][prev_to][cur_type][cur_to]`.
 
 **Architecture:** Najprv sa vytvorí čistá, bit-exakt overená baseline HEAD + delta 129 + TAPERW. K6 potom zmení iba veľkosť, reset, lookup a cutoff update 1-ply continuation history; spoločné NASM makro zaručí rovnaký index pre lookup aj update. Dvoj-ply continuation history a všetky váhy zostanú nezmenené.
 
@@ -15,7 +15,7 @@
 - K1 a K2 sa necommitujú; K2 sa po 200 hrách nepredlžuje.
 - `src/tt.asm` sa neobnovuje z HEAD, ale z `/tmp/main_dirty_backup/src_tt.asm`.
 - K6 mení iba 1-ply continuation history; váha `sar 2` a 2-ply história zostávajú bez zmien.
-- Nová tabuľka má `12*64*64` dwordov = 192 KiB.
+- Revidovaná tabuľka má `12*64*6*64` dwordov = 1152 KiB (1,125 MiB). Pôvodná 192 KiB varianta bez `cur_type` zlyhala Arasan gate 13/200 a je nahradená touto revíziou.
 - Neplatný `prev_move == 0` continuation lookup/update preskočí.
 - Pred každým commitom skontrolovať `git diff --cached --stat` a staged diff.
 - Silové zmeny sa prijímajú len podľa schváleného SPRT gate v špecifikácii.
@@ -161,26 +161,42 @@ Expected: jeden legálny `bestmove`, žiadny segfault/hang. Tento záznam slúž
 Do `src/search/00_header.asm` pred `UNDO_ENTRY_SIZE` pridať:
 
 ```nasm
-; Index 1-ply continuation history [prev_piece][prev_to][cur_to].
-; Vstup: eax = aktualny tah, %1 = prev_move, %2 = vystupny index,
-; %3/%4 = docasne 32-bit registry, %5 = 64-bit board base.
-; Board obsahuje figuru na prev_to po predchadzajucom tahu.
+; Index [prev_piece][prev_to][cur_type][cur_to] (revizia po K6 gate FAIL).
+; Vstup: eax = aktualny tah, %1 = prev_move, %2 = edi/edx index,
+; %3 = r9d, %4 = docasny 32-bit register, %5 = 64-bit board base.
 %macro CONT1_HISTORY_INDEX 5
     mov %2, %1
     shr %2, 6
-    and %2, 0x3F
+    and %2, 0x3F                ; prev_to
     lea %5, [board]
-    movzx %4, byte [%5 + %2]
+%ifidn %2, edi
+    movzx %4, byte [%5 + rdi]
+%elifidn %2, edx
+    movzx %4, byte [%5 + rdx]
+%else
+    %error "CONT1_HISTORY_INDEX out must be edi or edx"
+%endif
     mov %3, %4
     dec %3
     and %3, 7
     and %4, 8
     imul %4, 3
     shr %4, 2
-    add %3, %4                  ; biela 0..5, cierna 6..11
-    shl %3, 12                  ; piece * 4096
-    shl %2, 6                   ; prev_to * 64
-    add %2, %3
+    add %3, %4                  ; prev_piece: biela 0..5, cierna 6..11
+    shl %3, 6                   ; prev_piece * 64
+    add %2, %3                  ; + prev_to
+    imul %2, %2, 384            ; * cur_type(6) * cur_to(64)
+    mov %3, eax
+    and %3, 0x3F                ; cur_from
+%ifidn %3, r9d
+    movzx %4, byte [%5 + r9]
+%else
+    %error "CONT1_HISTORY_INDEX tmp1 must be r9d"
+%endif
+    and %4, 7
+    dec %4                      ; cur_type 0..5, farba je v prev_piece
+    shl %4, 6
+    add %2, %4
     mov %3, eax
     shr %3, 6
     and %3, 0x3F
@@ -191,7 +207,7 @@ Do `src/search/00_header.asm` pred `UNDO_ENTRY_SIZE` pridať:
 V `.bss` nahradiť riadok `cont_history`:
 
 ```nasm
-cont_history:   resd 12*64*64   ; [prev_piece][prev_to][cur_to] 1-ply continuation history
+cont_history:   resd 12*64*6*64 ; [prev_piece][prev_to][cur_type][cur_to]
 ```
 
 `cont_history2` ponechať `resd 64*64*64`.
@@ -202,7 +218,7 @@ Blok `.key_cont_history` až po načítanie hodnoty nahradiť:
 
 ```nasm
 .key_cont_history:
-    ; 1-ply continuation history bonus: [prev_piece][prev_to][cur_to]
+    ; 1-ply continuation history bonus: [prev_piece][prev_to][cur_type][cur_to]
     movzx edi, word [rbp - 60]
     CONT1_HISTORY_INDEX edi, edi, r9d, r10d, r11
     lea r9, [cont_history]
@@ -218,7 +234,7 @@ Existujúci `prev_move == 0` guard v `.key_countermove` zostáva pred touto cest
 1-ply blok od `shr edx, 6` po `add edx, edi` nahradiť tak, aby celý blok bol:
 
 ```nasm
-    ; continuation history [prev_piece][prev_to][cur_to] += depth^2
+    ; continuation history [prev_piece][prev_to][cur_type][cur_to] += depth^2
     mov r9, [search_ply]
     test r9, r9
     jz .cutoff_cont_done
@@ -246,7 +262,7 @@ Dvoj-ply blok vrátane `.cutoff_cont2_store` ponechať identický s baseline.
 
 ```nasm
     lea rdi, [cont_history]
-    mov rcx, 12*64*64
+    mov rcx, 12*64*6*64
     rep stosd
 ```
 
