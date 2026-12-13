@@ -28,7 +28,10 @@ FLAGS = 0
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="HalfKP v3 trainer (2x256)")
-    p.add_argument("--npz", required=True, help="prepared NPZ from halfkp_prepare_cp.py")
+    p.add_argument("--npz", required=True,
+                   help="prepared NPZ from halfkp_prepare_cp.py; ciarkou oddelene shardy")
+    p.add_argument("--valid-npz", default="",
+                   help="samostatny validacny NPZ (povinne pri multi-shard rezime)")
     p.add_argument("--out", default="scratch/net3_sanity.nnue")
     p.add_argument("--report", default="tests/reports/nnue_train3_halfkp_50k.txt")
     p.add_argument("--curve", default="tests/reports/nnue_train3_halfkp_50k_curve.tsv")
@@ -58,6 +61,13 @@ def parse_args() -> argparse.Namespace:
                    help="export checkpoint+diag every N epochs (0 disables)")
     p.add_argument("--checkpoint-prefix", default="",
                    help="path prefix for periodic checkpoint artifacts")
+    p.add_argument("--init-nnue", default="",
+                   help="warm-start z existujuceho v3 .nnue (dequantizacia)")
+    p.add_argument("--fixed-shifts", action="store_true",
+                   help="pri warm-starte ponechat shift_acc/shift_out zo zdrojovej siete")
+    p.add_argument("--target-mode", choices=["cp", "outcome"], default="cp")
+    p.add_argument("--result-weight", type=float, default=0.25)
+    p.add_argument("--result-span", type=float, default=600.0)
     return p.parse_args()
 
 
@@ -237,49 +247,153 @@ def pick_shift_acc(W1s: np.ndarray, W1o: np.ndarray, b1s: np.ndarray, b1o: np.nd
     return shift
 
 
+def load_v3_dequant(path: str) -> tuple[dict[str, np.ndarray], int, int]:
+    blob = Path(path).read_bytes()
+    if len(blob) < 32:
+        raise ValueError(f"{path}: too small for v3 header")
+    magic, ver, arch, _flags, F, H, sa, so = struct.unpack_from("<8I", blob, 0)
+    if magic != MAGIC_U32 or ver != VERSION or arch != ARCH or F != 40960:
+        raise ValueError(f"{path}: invalid v3 header magic={magic:#x} ver={ver} arch={arch} F={F}")
+    expected = 36 + 8 * H + 2 * F * H
+    if len(blob) != expected:
+        raise ValueError(f"{path}: size {len(blob)} != {expected}")
+    off = 32
+    b1s_q = np.frombuffer(blob, np.int16, H, off); off += 2 * H
+    b1o_q = np.frombuffer(blob, np.int16, H, off); off += 2 * H
+    W1s_q = np.frombuffer(blob, np.int8, F * H, off).reshape(F, H); off += F * H
+    W1o_q = np.frombuffer(blob, np.int8, F * H, off).reshape(F, H); off += F * H
+    (b2_q,) = struct.unpack_from("<i", blob, off); off += 4
+    W2s_q = np.frombuffer(blob, np.int16, H, off); off += 2 * H
+    W2o_q = np.frombuffer(blob, np.int16, H, off); off += 2 * H
+    sacc = float(1 << sa)
+    sout = float(1 << so)
+    weights = {
+        "W1s": W1s_q.astype(np.float32) / sacc,
+        "W1o": W1o_q.astype(np.float32) / sacc,
+        "b1s": b1s_q.astype(np.float32) / sacc,
+        "b1o": b1o_q.astype(np.float32) / sacc,
+        "W2s": W2s_q.astype(np.float32) / sout,
+        "W2o": W2o_q.astype(np.float32) / sout,
+        "b2": np.float32(float(b2_q) / sout),
+    }
+    return weights, int(sa), int(so)
+
+
+def combine_target(y_cp: np.ndarray, y_res: np.ndarray,
+                   result_weight: float = 0.25, result_span: float = 600.0) -> np.ndarray:
+    if y_cp.shape != y_res.shape:
+        raise ValueError(f"shape mismatch y_cp={y_cp.shape} y_res={y_res.shape}")
+    if not np.all((y_res == 0.0) | (y_res == 0.5) | (y_res == 1.0)):
+        raise ValueError("y_res must contain only 0.0, 0.5 or 1.0")
+    cp = y_cp.astype(np.float32)
+    res = y_res.astype(np.float32)
+    return ((1.0 - result_weight) * cp + result_weight * ((res - 0.5) * result_span)).astype(np.float32)
+
+
+def load_targets(blob, target_mode: str, result_weight: float, result_span: float) -> np.ndarray:
+    if target_mode == "outcome":
+        if "y_cp" not in blob or "y_res" not in blob:
+            raise ValueError("outcome NPZ must contain y_cp and y_res")
+        return combine_target(blob["y_cp"], blob["y_res"], result_weight, result_span)
+    return blob["y"].astype(np.float32)
+
 
 def main() -> int:
     args = parse_args()
     rng = np.random.default_rng(args.seed)
 
-    blob = np.load(args.npz)
-    idx_stm = blob["idx_stm"]
-    idx_opp = blob["idx_opp"]
-    cnt_stm = blob["cnt_stm"]
-    cnt_opp = blob["cnt_opp"]
-    y = blob["y"].astype(np.float32)
-    F = int(blob["F"])
-    n = int(blob["n"])
+    shard_paths = [s.strip() for s in args.npz.split(",") if s.strip()]
+    sharded = len(shard_paths) > 1 or bool(args.valid_npz)
     H = int(args.hidden)
 
-    idx_all = rng.permutation(n)
-    valid_n = int(n * args.valid_ratio) if args.valid_ratio > 0 else 0
-    if valid_n > 0 and args.valid_max > 0:
-        valid_n = min(valid_n, args.valid_max)
-    valid_n = max(1, min(valid_n, n - 1)) if n >= 2 and valid_n > 0 else 0
-    valid_idx = idx_all[:valid_n]
-    train_idx = idx_all[valid_n:]
-
-    n_train = int(train_idx.shape[0])
-    n_valid = int(valid_idx.shape[0])
-
-    if args.diag_split == "all":
-        diag_idx = idx_all
-    elif args.diag_split == "train":
-        diag_idx = train_idx
-    else:
+    if sharded:
+        # Multi-shard rezim: treningove shardy sa nacitavaju per-epoch postupne
+        # (RAM = 1 shard), validacia je samostatny maly NPZ drzany v pamati.
+        if not args.valid_npz:
+            print("error: multi-shard rezim vyzaduje --valid-npz", file=sys.stderr)
+            return 2
+        vb = np.load(args.valid_npz)
+        v_idx_stm = vb["idx_stm"]
+        v_idx_opp = vb["idx_opp"]
+        v_cnt_stm = vb["cnt_stm"]
+        v_cnt_opp = vb["cnt_opp"]
+        v_y = load_targets(vb, args.target_mode, args.result_weight, args.result_span)
+        F = int(vb["F"])
+        n_valid = int(vb["n"])
+        valid_idx = np.arange(n_valid)
+        shard_ns = []
+        n_train = 0
+        for sp in shard_paths:
+            sb = np.load(sp)
+            if int(sb["F"]) != F:
+                print(f"error: F mismatch v shardi {sp}", file=sys.stderr)
+                return 2
+            shard_ns.append(int(sb["n"]))
+            n_train += shard_ns[-1]
+        n = n_train + n_valid
+        train_idx = None
         diag_idx = valid_idx
+        print(f"dataset: sharded train={n_train} ({len(shard_paths)} shardov) "
+              f"valid={n_valid} F={F} H={H}")
+    else:
+        blob = np.load(shard_paths[0])
+        idx_stm = blob["idx_stm"]
+        idx_opp = blob["idx_opp"]
+        cnt_stm = blob["cnt_stm"]
+        cnt_opp = blob["cnt_opp"]
+        y = load_targets(blob, args.target_mode, args.result_weight, args.result_span)
+        F = int(blob["F"])
+        n = int(blob["n"])
 
-    print(f"dataset: n={n} F={F} H={H}")
-    print(f"split: train={n_train} valid={n_valid}")
+        idx_all = rng.permutation(n)
+        valid_n = int(n * args.valid_ratio) if args.valid_ratio > 0 else 0
+        if valid_n > 0 and args.valid_max > 0:
+            valid_n = min(valid_n, args.valid_max)
+        valid_n = max(1, min(valid_n, n - 1)) if n >= 2 and valid_n > 0 else 0
+        valid_idx = idx_all[:valid_n]
+        train_idx = idx_all[valid_n:]
 
-    W1s = rng.normal(0.0, 0.05, size=(F, H)).astype(np.float32)
-    W1o = rng.normal(0.0, 0.05, size=(F, H)).astype(np.float32)
-    b1s = np.full(H, 0.5, dtype=np.float32)
-    b1o = np.full(H, 0.5, dtype=np.float32)
-    W2s = rng.normal(0.0, 0.02, size=H).astype(np.float32)
-    W2o = rng.normal(0.0, 0.02, size=H).astype(np.float32)
-    b2 = np.float32(0.0)
+        n_train = int(train_idx.shape[0])
+        n_valid = int(valid_idx.shape[0])
+
+        if args.diag_split == "all":
+            diag_idx = idx_all
+        elif args.diag_split == "train":
+            diag_idx = train_idx
+        else:
+            diag_idx = valid_idx
+
+        print(f"dataset: n={n} F={F} H={H}")
+        print(f"split: train={n_train} valid={n_valid}")
+
+    if args.fixed_shifts and not args.init_nnue:
+        print("error: --fixed-shifts requires --init-nnue", file=sys.stderr)
+        return 2
+    init_sa = init_so = None
+    if args.init_nnue:
+        init_w, init_sa, init_so = load_v3_dequant(args.init_nnue)
+        if init_w["W1s"].shape[1] != H:
+            print(f"error: --hidden {H} != init H {init_w['W1s'].shape[1]}", file=sys.stderr)
+            return 2
+        if args.fixed_shifts:
+            args.shift_acc, args.shift_out = init_sa, init_so
+        elif (args.shift_acc, args.shift_out) != (init_sa, init_so):
+            print("error: shifts differ from --init-nnue (use --fixed-shifts)", file=sys.stderr)
+            return 2
+        W1s, W1o = init_w["W1s"].copy(), init_w["W1o"].copy()
+        b1s, b1o = init_w["b1s"].copy(), init_w["b1o"].copy()
+        W2s, W2o = init_w["W2s"].copy(), init_w["W2o"].copy()
+        b2 = np.float32(init_w["b2"])
+        print(f"warmstart: path={args.init_nnue} H={H} shift_acc={init_sa} "
+              f"shift_out={init_so} fixed={int(args.fixed_shifts)}", flush=True)
+    else:
+        W1s = rng.normal(0.0, 0.05, size=(F, H)).astype(np.float32)
+        W1o = rng.normal(0.0, 0.05, size=(F, H)).astype(np.float32)
+        b1s = np.full(H, 0.5, dtype=np.float32)
+        b1o = np.full(H, 0.5, dtype=np.float32)
+        W2s = rng.normal(0.0, 0.02, size=H).astype(np.float32)
+        W2o = rng.normal(0.0, 0.02, size=H).astype(np.float32)
+        b2 = np.float32(0.0)
 
     w1_absmax_init = float(max(np.abs(W1s).max(), np.abs(W1o).max()))
     print(f"probe_init: w1_absmax={w1_absmax_init:.6f}", flush=True)
@@ -302,62 +416,85 @@ def main() -> int:
     probe_rows = ["epoch\tw1_absmax\tgrad_w1_l2\tgrad_w2_l2\tratio"]
 
     for epoch in range(args.epochs):
-        order = train_idx[rng.permutation(n_train)]
         train_sum = 0.0
         seen = 0
         grad_w1_l2_sum = 0.0
         grad_w2_l2_sum = 0.0
         grad_batches = 0
 
-        for s in range(0, n_train, args.batch):
-            bid = order[s : s + args.batch]
-            m = bid.shape[0]
-            step += 1
+        if sharded:
+            epoch_shards = [(shard_paths[i], shard_ns[i])
+                            for i in rng.permutation(len(shard_paths))]
+        else:
+            epoch_shards = [(None, n_train)]
 
-            zs = forward_sparse(W1s, b1s, idx_stm[bid], cnt_stm[bid])
-            zo = forward_sparse(W1o, b1o, idx_opp[bid], cnt_opp[bid])
-            hs = np.clip(zs, 0.0, 255.0)
-            ho = np.clip(zo, 0.0, 255.0)
+        for spath, s_n in epoch_shards:
+            if spath is not None:
+                sb = np.load(spath)
+                idx_stm = sb["idx_stm"]
+                idx_opp = sb["idx_opp"]
+                cnt_stm = sb["cnt_stm"]
+                cnt_opp = sb["cnt_opp"]
+                y = load_targets(sb, args.target_mode, args.result_weight, args.result_span)
+                order = rng.permutation(s_n)
+            else:
+                order = train_idx[rng.permutation(n_train)]
 
-            ev = hs @ W2s + ho @ W2o + b2
-            diff = ev - y[bid]
-            train_sum += float((diff * diff).sum())
-            seen += int(m)
+            for s in range(0, s_n, args.batch):
+                bid = order[s : s + args.batch]
+                m = bid.shape[0]
+                step += 1
 
-            d = diff / (args.scale * args.scale)
-            # L2 fix 2026-11-03: datovy gradient je deleny scale^2, L2 musi
-            # byt taktiez — inak je efektivny decay l2*scale^2 krat silnejsi
-            # (pri scale=233 ~5.4e4x) a Adam postupne zabije vsetky váhy
-            # okrem horucich featúr (diagnostika: nonzero% klesal 7.4->3.1,
-            # sat_low rastol 47->78 %, kapacita kolabovala na ~56/256 jednotiek).
-            l2_eff = args.l2 / (args.scale * args.scale)
-            dW2s = (hs.T @ d) / m + l2_eff * W2s
-            dW2o = (ho.T @ d) / m + l2_eff * W2o
-            db2 = float(d.mean())
+                zs = forward_sparse(W1s, b1s, idx_stm[bid], cnt_stm[bid])
+                zo = forward_sparse(W1o, b1o, idx_opp[bid], cnt_opp[bid])
+                hs = np.clip(zs, 0.0, 255.0)
+                ho = np.clip(zo, 0.0, 255.0)
 
-            dhs = np.outer(d, W2s)
-            dho = np.outer(d, W2o)
-            dzs = dhs * (zs > 0)
-            dzo = dho * (zo > 0)
+                ev = hs @ W2s + ho @ W2o + b2
+                diff = ev - y[bid]
+                train_sum += float((diff * diff).sum())
+                seen += int(m)
 
-            db1s = dzs.mean(axis=0)
-            db1o = dzo.mean(axis=0)
-            dW1s = grad_w1_sparse(W1s.shape, idx_stm[bid], cnt_stm[bid], dzs, l2_eff, W1s)
-            dW1o = grad_w1_sparse(W1o.shape, idx_opp[bid], cnt_opp[bid], dzo, l2_eff, W1o)
+                d = diff / (args.scale * args.scale)
+                # L2 fix 2026-11-03: datovy gradient je deleny scale^2, L2 musi
+                # byt taktiez — inak je efektivny decay l2*scale^2 krat silnejsi
+                # (pri scale=233 ~5.4e4x) a Adam postupne zabije vsetky váhy
+                # okrem horucich featúr (diagnostika: nonzero% klesal 7.4->3.1,
+                # sat_low rastol 47->78 %, kapacita kolabovala na ~56/256 jednotiek).
+                l2_eff = args.l2 / (args.scale * args.scale)
+                dW2s = (hs.T @ d) / m + l2_eff * W2s
+                dW2o = (ho.T @ d) / m + l2_eff * W2o
+                db2 = float(d.mean())
 
-            grad_w1_l2_sum += math.sqrt(float((dW1s * dW1s).sum() + (dW1o * dW1o).sum()))
-            grad_w2_l2_sum += math.sqrt(float((dW2s * dW2s).sum() + (dW2o * dW2o).sum()))
-            grad_batches += 1
+                dhs = np.outer(d, W2s)
+                dho = np.outer(d, W2o)
+                dzs = dhs * (zs > 0)
+                dzo = dho * (zo > 0)
 
-            adam_update(W1s, dW1s, mW1s, vW1s, step, args.lr)
-            adam_update(W1o, dW1o, mW1o, vW1o, step, args.lr)
-            adam_update(b1s, db1s, mb1s, vb1s, step, args.lr)
-            adam_update(b1o, db1o, mb1o, vb1o, step, args.lr)
-            adam_update(W2s, dW2s, mW2s, vW2s, step, args.lr)
-            adam_update(W2o, dW2o, mW2o, vW2o, step, args.lr)
-            mb2 = 0.9 * mb2 + 0.1 * db2
-            vb2 = 0.999 * vb2 + 0.001 * (db2 * db2)
-            b2 -= args.lr * (mb2 / (1.0 - 0.9**step)) / (math.sqrt(vb2 / (1.0 - 0.999**step)) + 1e-8)
+                db1s = dzs.mean(axis=0)
+                db1o = dzo.mean(axis=0)
+                dW1s = grad_w1_sparse(W1s.shape, idx_stm[bid], cnt_stm[bid], dzs, l2_eff, W1s)
+                dW1o = grad_w1_sparse(W1o.shape, idx_opp[bid], cnt_opp[bid], dzo, l2_eff, W1o)
+
+                grad_w1_l2_sum += math.sqrt(float((dW1s * dW1s).sum() + (dW1o * dW1o).sum()))
+                grad_w2_l2_sum += math.sqrt(float((dW2s * dW2s).sum() + (dW2o * dW2o).sum()))
+                grad_batches += 1
+
+                adam_update(W1s, dW1s, mW1s, vW1s, step, args.lr)
+                adam_update(W1o, dW1o, mW1o, vW1o, step, args.lr)
+                adam_update(b1s, db1s, mb1s, vb1s, step, args.lr)
+                adam_update(b1o, db1o, mb1o, vb1o, step, args.lr)
+                adam_update(W2s, dW2s, mW2s, vW2s, step, args.lr)
+                adam_update(W2o, dW2o, mW2o, vW2o, step, args.lr)
+                mb2 = 0.9 * mb2 + 0.1 * db2
+                vb2 = 0.999 * vb2 + 0.001 * (db2 * db2)
+                b2 -= args.lr * (mb2 / (1.0 - 0.9**step)) / (math.sqrt(vb2 / (1.0 - 0.999**step)) + 1e-8)
+
+        if sharded:
+            # po epochе smeruj idx_* na validacne pole — vsetky downstream
+            # vypocty (val_mse, diag, final gate) pracuju nad valid splitom
+            idx_stm, idx_opp, cnt_stm, cnt_opp, y = (
+                v_idx_stm, v_idx_opp, v_cnt_stm, v_cnt_opp, v_y)
 
         train_mse = train_sum / float(max(1, seen))
         val_mse = eval_mse(valid_idx, idx_stm, idx_opp, cnt_stm, cnt_opp, y, W1s, W1o, b1s, b1o, W2s, W2o, b2) if n_valid > 0 else float("nan")
@@ -384,7 +521,7 @@ def main() -> int:
             ckpt_prefix = f"{args.checkpoint_prefix}_epoch{epoch+1:03d}"
             ckpt_nnue = f"{ckpt_prefix}.nnue"
             ckpt_diag = f"{ckpt_prefix}.diag.txt"
-            ckpt_shift_acc = pick_shift_acc(W1s, W1o, b1s, b1o)
+            ckpt_shift_acc = init_sa if args.fixed_shifts else pick_shift_acc(W1s, W1o, b1s, b1o)
             ckpt_sacc = float(1 << ckpt_shift_acc)
             ckpt_w1s_q = np.clip(np.round(W1s * ckpt_sacc), -128, 127).astype(np.int8)
             ckpt_w1o_q = np.clip(np.round(W1o * ckpt_sacc), -128, 127).astype(np.int8)
@@ -439,7 +576,10 @@ def main() -> int:
     diag["w2_absmax"] = float(max(np.abs(W2s).max(), np.abs(W2o).max()))
     diag["best_epoch"] = int(best_epoch)
 
-    train_mse = eval_mse(train_idx, idx_stm, idx_opp, cnt_stm, cnt_opp, y, W1s, W1o, b1s, b1o, W2s, W2o, b2)
+    if not sharded:
+        # v sharded rezime je plny train eval pridrahy — pouzijeme train_mse
+        # z poslednej epochy (uz v premennej train_mse)
+        train_mse = eval_mse(train_idx, idx_stm, idx_opp, cnt_stm, cnt_opp, y, W1s, W1o, b1s, b1o, W2s, W2o, b2)
     val_mse = eval_mse(valid_idx, idx_stm, idx_opp, cnt_stm, cnt_opp, y, W1s, W1o, b1s, b1o, W2s, W2o, b2) if n_valid > 0 else float("nan")
     gate_var = float(np.var(y[valid_idx], ddof=0)) if n_valid > 0 else float(np.var(y[train_idx], ddof=0))
     selected = val_mse if n_valid > 0 else train_mse
@@ -453,7 +593,7 @@ def main() -> int:
         gate_status = "FAIL"
 
     # Shift pre W1/b1 berieme z realnej distribucie vah, nie natvrdo.
-    shift_acc = pick_shift_acc(W1s, W1o, b1s, b1o)
+    shift_acc = init_sa if args.fixed_shifts else pick_shift_acc(W1s, W1o, b1s, b1o)
 
     sacc = float(1 << shift_acc)
     w1s_q_chk = np.clip(np.round(W1s * sacc), -128, 127).astype(np.int8)
@@ -466,6 +606,9 @@ def main() -> int:
         raise RuntimeError(f"Export fail: W1 nonzero% too low ({w1_nonzero_pct:.3f} <= 50.0)")
     if w1_absmax_q < 100:
         raise RuntimeError(f"Export fail: W1 absmax_q too low ({w1_absmax_q} < 100)")
+
+    if args.fixed_shifts and (shift_acc != init_sa or args.shift_out != init_so):
+        raise RuntimeError(f"fixed shifts violated: {shift_acc}/{args.shift_out} != {init_sa}/{init_so}")
 
     export_v3(args.out, F, H, shift_acc, args.shift_out, W1s, W1o, b1s, b1o, W2s, W2o, b2)
 
@@ -488,6 +631,15 @@ def main() -> int:
         f.write(f"shift_out={args.shift_out}\n")
         f.write(f"w1_absmax_q={w1_absmax_q}\n")
         f.write(f"w1_nonzero_pct={w1_nonzero_pct:.6f}\n")
+        f.write(f"init_nnue={args.init_nnue}\n")
+        f.write(f"target_mode={args.target_mode}\n")
+        f.write(f"result_weight={args.result_weight}\n")
+        f.write(f"result_span={args.result_span}\n")
+        f.write(f"lr={args.lr}\n")
+        f.write(f"l2={args.l2}\n")
+        f.write(f"scale={args.scale}\n")
+        f.write(f"batch={args.batch}\n")
+        f.write(f"seed={args.seed}\n")
         f.write(f"curve={args.curve}\n")
         f.write(f"diag_split={args.diag_split}\n")
         f.write(f"diag_samples={diag['samples']}\n")
