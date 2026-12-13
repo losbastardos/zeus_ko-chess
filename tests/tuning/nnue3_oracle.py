@@ -101,3 +101,86 @@ class NNUE3:
                     v = 255
                 total += v * W2[j]
         return total >> self.shift_out
+
+
+def _np_weights(net: NNUE3):
+    import numpy as np
+    if not hasattr(net, "_np_w"):
+        F = 40960
+        H = net.H
+        net._np_w = (
+            np.array(net.b1s, dtype=np.int32),
+            np.array(net.b1o, dtype=np.int32),
+            np.array(net.W1s, dtype=np.int8).reshape(F, H),
+            np.array(net.W1o, dtype=np.int8).reshape(F, H),
+            np.array(net.W2s, dtype=np.int64),
+            np.array(net.W2o, dtype=np.int64),
+        )
+    return net._np_w
+
+
+def net_stats(net: NNUE3) -> dict:
+    import numpy as np
+    b1s, b1o, w1s, w1o, _, _ = _np_weights(net)
+    nz = int(np.count_nonzero(w1s) + np.count_nonzero(w1o))
+    total = int(w1s.size + w1o.size)
+    absmax = int(max(np.abs(w1s).max(), np.abs(w1o).max()))
+    return {
+        "H": int(net.H),
+        "shift_acc": int(net.shift_acc),
+        "shift_out": int(net.shift_out),
+        "size_bytes": 36 + 8 * net.H + 2 * 40960 * net.H,
+        "w1_absmax_q": absmax,
+        "w1_nonzero_pct": 100.0 * nz / total,
+    }
+
+
+def eval_stm_batch(net: NNUE3, boards: list, batch_size: int = 512):
+    """Vektorizovany int forward zhodny s NNUE3.eval_stm (aritmeticky sar = floor)."""
+    import numpy as np
+    b1s, b1o, w1s, w1o, w2s, w2o = _np_weights(net)
+    sa, so = int(net.shift_acc), int(net.shift_out)
+    out = np.empty(len(boards), dtype=np.int64)
+    for start in range(0, len(boards), batch_size):
+        chunk = boards[start : start + batch_size]
+        stm_list = [0 if b.turn == chess.WHITE else 1 for b in chunk]
+        accs = []
+        for branch, b1, w1 in ((0, b1s, w1s), (1, b1o, w1o)):
+            acc = np.repeat(b1[None, :], len(chunk), axis=0)
+            for i, b in enumerate(chunk):
+                # branch 0 = STM vahy (perspektiva stm), branch 1 = OPP vahy (1 - stm)
+                use_p = stm_list[i] if branch == 0 else 1 - stm_list[i]
+                feats = net._features(b, use_p)
+                if feats:
+                    acc[i] += w1[feats].sum(axis=0, dtype=np.int32)
+            accs.append(acc)
+        hs = np.clip(accs[0] >> sa, 0, 255).astype(np.int64)
+        ho = np.clip(accs[1] >> sa, 0, 255).astype(np.int64)
+        total = hs @ w2s + ho @ w2o + int(net.b2)
+        out[start : start + len(chunk)] = total >> so
+    return out
+
+
+def main() -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description="NNUE v3 HalfKP oracle")
+    ap.add_argument("--net", required=True)
+    ap.add_argument("--fen", default=chess.STARTING_FEN)
+    ap.add_argument("--expect-shifts", default="5,5")
+    args = ap.parse_args()
+    net = NNUE3(args.net)
+    st = net_stats(net)
+    exp_sa, exp_so = (int(x) for x in args.expect_shifts.split(","))
+    print(f"net={args.net} H={st['H']} shift_acc={st['shift_acc']} "
+          f"shift_out={st['shift_out']} bytes={st['size_bytes']} "
+          f"w1_nonzero_pct={st['w1_nonzero_pct']:.4f} w1_absmax_q={st['w1_absmax_q']}")
+    if (st["shift_acc"], st["shift_out"]) != (exp_sa, exp_so):
+        print(f"error: shifts {st['shift_acc']}/{st['shift_out']} != {exp_sa}/{exp_so}")
+        return 2
+    val = net.eval_stm(chess.Board(args.fen))
+    print(f"fen={args.fen} oracle_eval_cp={val}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
