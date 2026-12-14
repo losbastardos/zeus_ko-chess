@@ -55,8 +55,9 @@ danger = min(KD_CAP, KD_ATTACK_SCALE * attack_units + KD_SAFE_SCALE * safe_units
 ```
 
 Biely danger proti čiernemu kráľovi sa pripočíta k MG, čierny sa odpočíta.
-EG príspevok je 0. G29 má pre čiernych `count=3`, `weight=12`, teda attack časť
-96 MG pred safe checks; nekalibrujeme ju na SF výsledok.
+EG príspevok je 0. G29 po `Kxe2` má čiernych útočníkov Nd6, Bg7 a Qc7,
+teda `count=3`, `weight=9` a attack časť 72 MG pred safe checks; nekalibrujeme
+ju na SF výsledok.
 
 ## Dátový tok v `src/eval.asm`
 
@@ -110,7 +111,7 @@ Pokrytie:
 - nebránený šach vs. políčko bránené kráľom alebo pešiakom,
 - vlastná figúra na check square vylúčená,
 - farebne/rankovo zrkadlené FENy → opačné MG znamienko,
-- G29 `count=3`, `weight=12`, attack časť 96 MG,
+- G29 po `Kxe2` `count=3`, `weight=9`, attack časť 72 MG,
 - pri oracle danger 0 je celý static eval bit-exakt zhodný s disabled buildom.
 
 Test má zlyhať pred implementáciou a prejsť po nej. SF trend je len sekundárna
