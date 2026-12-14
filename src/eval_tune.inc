@@ -42,6 +42,12 @@ mob_base_eg: db 0, 0, 4, 7, 8, 14, 0
 tropism_weights: db 0, 0, 2, 2, 3, 5, 0
 TROPISM_SCALE  equ 4    ; multiplikator penalty
 
+king_attack_weights: db 0, 0, 2, 2, 3, 5, 0
+KD_MIN_ATTACKERS equ 2
+KD_ATTACK_SCALE equ 4
+KD_SAFE_SCALE equ 4
+KD_CAP equ 160
+
 ; king safety (iba MG)
 SHIELD_PAWN    equ 12   ; pesiak v suprade pred kralom
 KINGOPEN_PEN   equ 35   ; otvoreny file pri kralovi (ziadny pesiak)
