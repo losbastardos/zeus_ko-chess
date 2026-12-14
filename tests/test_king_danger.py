@@ -11,6 +11,7 @@ PY = ROOT / "tests" / "tuning" / ".venv" / "bin" / "python"
 WEIGHTS = {chess.KNIGHT: 2, chess.BISHOP: 2, chess.ROOK: 3, chess.QUEEN: 5}
 G29 = "Qn3rk1/2q2pbp/p2n2p1/1p4P1/3P3P/P3P3/1P1NK3/R1B4R b - - 0 19"
 SAFE = "7k/8/8/8/8/1r6/q7/4K3 b - - 0 1"
+TWO_ROOKS_SAFE = "7k/8/8/8/3r4/1r6/q7/4K3 b - - 0 1"
 DEFENDED = "7k/8/8/8/8/1r6/q1P1P3/R3K3 b - - 0 1"
 START = chess.STARTING_FEN
 SINGLE = "7k/8/8/8/8/8/q7/4K3 b - - 0 1"
@@ -115,6 +116,12 @@ class KingDangerTest(unittest.TestCase):
         self.assertEqual(danger_metrics(chess.Board(DEFENDED), chess.BLACK), (2, 8, 5, 52))
         self.assert_delta(SAFE)
         self.assert_delta(DEFENDED)
+
+    def test_safe_checks_all_rooks(self):
+        board = chess.Board(TWO_ROOKS_SAFE)
+        self.assertEqual(danger_metrics(board, chess.BLACK), (3, 11, 11, 132))
+        self.assertEqual(signed_white_danger(board), -132)
+        self.assert_delta(TWO_ROOKS_SAFE)
 
     def test_zero_cases_and_startpos(self):
         for fen in (START, SINGLE, NO_QUEEN, BLOCKED):

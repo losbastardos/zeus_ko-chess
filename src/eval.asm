@@ -319,6 +319,7 @@ extern bb_attacks_bishop, bb_attacks_rook, bb_attacks_queen
     movzx eax, byte [rsi + r14]
     lea rsi, [rbp - 172]
     add [rsi + rdi*4], eax
+    jmp %%loop
 %%done:
 %endif
 %endmacro
