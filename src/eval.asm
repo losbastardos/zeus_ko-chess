@@ -230,22 +230,22 @@ extern bb_attacks_bishop, bb_attacks_rook, bb_attacks_queen
     jnz %%black
     mov rcx, rax
     shl rcx, 7
-    mov rdx, [file_masks]
+    mov rdx, [file_masks + 56]
     not rdx
     and rcx, rdx
     shl rax, 9
-    mov rdx, [file_masks + 56]
+    mov rdx, [file_masks]
     not rdx
     and rax, rdx
     jmp %%save
 %%black:
     mov rcx, rax
     shr rcx, 7
-    mov rdx, [file_masks + 56]
+    mov rdx, [file_masks]
     not rdx
     and rcx, rdx
     shr rax, 9
-    mov rdx, [file_masks]
+    mov rdx, [file_masks + 56]
     not rdx
     and rax, rdx
 %%save:
