@@ -50,6 +50,36 @@ negamax:
     mov dword [rbp - 72], 0       ; singular_move = 0 (nie sme v singular sub-searchi)
     mov dword [rbp - 76], 0       ; pocet realne prehladanych child tahov (anti all-prune fallback)
 
+    ; --- DETEKCIA REMIZY v search ---
+    ; 50-tahove pravidlo: halfmove >= 100 -> remiza
+    movzx eax, byte [halfmove]
+    cmp eax, 100
+    jae .draw_score
+    ; Dve zhody v historii + aktualna pozicia = tretia repeticia.
+    ; Od ply 4 staci jedna zhoda ako doteraz; pri ply 1-3 hlada druhu.
+    cmp qword [search_ply], 1
+    jl .no_draw
+    lea rsi, [hash_history]
+    mov rdx, [hash_count]
+    mov rdi, [position_hash]
+    xor ecx, ecx
+.draw_loop:
+    test rdx, rdx
+    jz .no_draw
+    dec rdx
+    cmp [rsi + rdx*8], rdi
+    jne .draw_loop
+    inc ecx
+    cmp ecx, 2
+    jae .draw_score
+    cmp qword [search_ply], 4
+    jae .draw_score
+    jmp .draw_loop
+.draw_score:
+    xor eax, eax
+    jmp .neg_exit
+.no_draw:
+
     cmp qword [rbp - 8], 0
     jne .not_leaf
 
@@ -84,30 +114,6 @@ negamax:
     movzx eax, byte [side]
     call is_in_check
     mov dword [rbp - 44], eax
-
-    ; --- DETEKCIA REMIZY v search ---
-    ; 50-tahove pravidlo: halfmove >= 100 -> remiza
-    movzx eax, byte [halfmove]
-    cmp eax, 100
-    jae .draw_score
-    ; opakovanie pozicie z historie hry (2. vyskyt = remiza)
-    ; repetitia nemoze nastat skor ako po 4 ply od rootu
-    cmp qword [search_ply], 4
-    jl .no_draw
-    lea rsi, [hash_history]
-    mov rdx, [hash_count]
-    mov rdi, [position_hash]
-.draw_loop:
-    test rdx, rdx
-    jz .no_draw
-    dec rdx
-    cmp [rsi + rdx*8], rdi
-    je .draw_score
-    jmp .draw_loop
-.draw_score:
-    xor eax, eax
-    jmp .neg_exit
-.no_draw:
 
     ; --- SYZYGY TB PROBE ---
     ; uci_syzygy_probe_depth: 0 = vypnute, inak probe len pri depth >= threshold
