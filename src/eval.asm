@@ -259,6 +259,70 @@ extern bb_attacks_bishop, bb_attacks_rook, bb_attacks_queen
 %endif
 %endmacro
 
+%macro KD_SAFE_BLOCK 3
+%if ENABLE_KING_DANGER
+    mov r14d, %2
+    mov rdi, [rbp - 128]
+    lea rsi, [rbp - 68]
+    mov eax, [rsi + rdi*4]
+%if %3 == 0
+    lea rdx, [bb_knight_attacks]
+    mov rax, [rdx + rax*8]
+%else
+    mov rdx, [bb_occ]
+  %if %3 == 1
+    call bb_attacks_bishop
+  %elif %3 == 2
+    call bb_attacks_rook
+  %else
+    call bb_attacks_queen
+  %endif
+%endif
+    mov [rbp - 184], rax
+    mov rax, [rbp - 120]
+    mov rbx, [rax + %1]
+%%loop:
+    test rbx, rbx
+    jz %%done
+    bsf r12, rbx
+    lea rax, [rbx - 1]
+    and rbx, rax
+%if %3 == 0
+    lea rax, [bb_knight_attacks]
+    mov rcx, [rax + r12*8]
+%else
+    mov eax, r12d
+    mov rdx, [bb_occ]
+  %if %3 == 1
+    call bb_attacks_bishop
+  %elif %3 == 2
+    call bb_attacks_rook
+  %else
+    call bb_attacks_queen
+  %endif
+    mov rcx, rax
+%endif
+    and rcx, [rbp - 112]
+    and rcx, [rbp - 184]
+    mov rdi, [rbp - 128]
+    xor edi, 1
+    mov rdx, rdi
+    shl rdx, 3
+    lea rsi, [rbp - 136]
+    sub rsi, rdx
+    mov rdx, [rsi]
+    not rdx
+    and rcx, rdx
+    jz %%loop
+    mov rdi, [rbp - 128]
+    lea rsi, [king_attack_weights]
+    movzx eax, byte [rsi + r14]
+    lea rsi, [rbp - 172]
+    add [rsi + rdi*4], eax
+%%done:
+%endif
+%endmacro
+
 ; ============================================================
 ; MOB_BLOCK slot_off, typ, atk, outpost - mobilita jedneho typu figury
 ;   slot_off: offset (B) od [rbp-120] base = &bb_pieces[color*6 + 1]
@@ -976,6 +1040,38 @@ evaluate:
     cmp qword [rbp - 128], 2
     jl .mob_color
 
+%if ENABLE_KING_DANGER
+    mov qword [rbp - 128], 0
+.kd_safe_color:
+    mov rdi, [rbp - 128]
+    cmp dword [rbp - 152 + rdi*4], KD_MIN_ATTACKERS
+    jl .kd_safe_next
+    cmp byte [rbp - 164 + rdi], 0
+    je .kd_safe_next
+    mov r12, rdi
+    mov r13d, r12d
+    shl r13d, 3
+    lea rax, [bb_side]
+    mov rax, [rax + r12*8]
+    not rax
+    mov [rbp - 112], rax
+    lea rax, [r12 + r12*2]
+    shl rax, 4
+    lea rdx, [bb_pieces]
+    add rax, rdx
+    add rax, BB_KNIGHT_SLOT_OFF
+    mov [rbp - 120], rax
+    KD_SAFE_BLOCK 0, KNIGHT, 0
+    KD_SAFE_BLOCK 8, BISHOP, 1
+    KD_SAFE_BLOCK 16, ROOK, 2
+    KD_SAFE_BLOCK 24, QUEEN, 3
+.kd_safe_next:
+    inc qword [rbp - 128]
+    cmp qword [rbp - 128], 2
+    jl .kd_safe_color
+    lea rbx, [board]
+%endif
+
     ; ================= KING SAFETY (iba MG) =================
     ; plati na vlastnej polovici (biely rank 0-3, cierny 4-7):
     ; - suprada pesiacov 1-2 ranky pred kralom: +SHIELD_PAWN za kazdeho
@@ -1191,6 +1287,9 @@ evaluate:
     dec ecx
     imul eax, ecx
     imul eax, KD_ATTACK_SCALE
+    mov edx, [rbp - 172]
+    imul edx, KD_SAFE_SCALE
+    add eax, edx
     cmp eax, KD_CAP
     jle .kd_white_cap
     mov eax, KD_CAP
@@ -1206,6 +1305,9 @@ evaluate:
     dec ecx
     imul eax, ecx
     imul eax, KD_ATTACK_SCALE
+    mov edx, [rbp - 168]
+    imul edx, KD_SAFE_SCALE
+    add eax, edx
     cmp eax, KD_CAP
     jle .kd_black_cap
     mov eax, KD_CAP
