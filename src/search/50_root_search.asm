@@ -638,6 +638,7 @@ search_best_move:
     ; tie-break pri rovnakom score:
     ; v otvoreni nepreferuj manualne tahy domacim kralom/vezou,
     ; ak uz best tah je takejto povahy a novy tah nie je.
+    mov ebx, eax
     movzx r8d, word [rsp + rcx*2]
     mov edi, r8d
     call is_home_opening_move
@@ -646,6 +647,7 @@ search_best_move:
     mov edi, r8d
     call is_home_opening_move
     mov esi, eax
+    mov eax, ebx
 
     cmp esi, 1
     jne .next                       ; best nie je home-king -> ponechaj best
