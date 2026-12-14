@@ -30,7 +30,7 @@
 - Consumes: `make variant-static`, UCI `position fen ...`, `evaldiff`, python-chess `Board.attacks`, `BB_KING_ATTACKS`, `BB_PAWN_ATTACKS`.
 - Produces: `danger_metrics(board, color) -> (count, weight, safe_units, danger)`, `signed_white_danger(board)`, MG delta testy pre kd0/kd1 buildy.
 
-- [x] **Step 1: Vytvoriť worktree a overiť baseline**
+- [ ] **Step 1: Vytvoriť worktree a overiť baseline**
 
 ```bash
 git worktree add .worktrees/king-danger-eval -b feat/king-danger-eval
@@ -40,7 +40,7 @@ make test
 
 Expected: `regression tests passed`.
 
-- [x] **Step 2: Napísať kompletný test**
+- [ ] **Step 2: Napísať kompletný test**
 
 Vytvoriť `tests/test_king_danger.py` s týmto obsahom:
 
@@ -173,12 +173,12 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-- [x] **Step 3: Spustiť test a overiť RED**
+- [ ] **Step 3: Spustiť test a overiť RED**
 
 Run: `tests/tuning/.venv/bin/python tests/test_king_danger.py`
 Expected: FAIL. G29 metadata prejde, ale MG delta je `0 != -72`; safe prípady tiež zlyhajú, pretože kd0 a kd1 sú zatiaľ rovnaké.
 
-- [x] **Step 4: Commit iba testu**
+- [ ] **Step 4: Commit iba testu**
 
 ```bash
 git add tests/test_king_danger.py
@@ -198,7 +198,7 @@ git commit -m "test: add king danger eval oracle"
 - Consumes: `WEIGHTS` a oracle z Task 1.
 - Produces: `KD_MOB_HOOK` (raw defended + count/weight/queen), `KD_DEFEND_COLOR` (kráľ+pešiaci), MG danger zatiaľ bez safe časti.
 
-- [x] **Step 1: Pridať konštanty a lokálny layout**
+- [ ] **Step 1: Pridať konštanty a lokálny layout**
 
 Do `src/eval_tune.inc` za tropizmus:
 
@@ -240,7 +240,7 @@ Za inicializáciu tropizmu pridať:
 %endif
 ```
 
-- [x] **Step 2: Zachovať raw útoky a count/weight v mobility**
+- [ ] **Step 2: Zachovať raw útoky a count/weight v mobility**
 
 Pred `MOB_BLOCK` pridať a v ňom nahradiť `and rcx, [rbp - 112]` za `KD_MOB_HOOK`:
 
@@ -274,7 +274,7 @@ Pred `MOB_BLOCK` pridať a v ňom nahradiť `and rcx, [rbp - 112]` za `KD_MOB_HO
 
 `rcx` ostane filtrovaná attack maska pre pôvodný `popcnt`; `r12/r13/rbx` sa nemenia.
 
-- [x] **Step 3: Doplniť obranu kráľa a pešiakov po každej mobility farbe**
+- [ ] **Step 3: Doplniť obranu kráľa a pešiakov po každej mobility farbe**
 
 Pridať `extern bb_king_attacks` a pred `MOB_BLOCK` makrá tento helper. Vložiť `KD_DEFEND_COLOR` po štyroch `MOB_BLOCK` pred `lea rbx, [board]`:
 
@@ -327,7 +327,7 @@ Pridať `extern bb_king_attacks` a pred `MOB_BLOCK` makrá tento helper. Vloži�
 %endmacro
 ```
 
-- [x] **Step 4: Aplikovať attack danger pred debug dump**
+- [ ] **Step 4: Aplikovať attack danger pred debug dump**
 
 Vložiť po tropizmus pred `%if EVAL_DEBUG_DUMP = 1`:
 
@@ -366,12 +366,12 @@ Vložiť po tropizmus pred `%if EVAL_DEBUG_DUMP = 1`:
 %endif
 ```
 
-- [x] **Step 5: Overiť attack časť**
+- [ ] **Step 5: Overiť attack časť**
 
 Run: `tests/tuning/.venv/bin/python tests/test_king_danger.py KingDangerTest.test_g29_oracle_metadata_and_delta KingDangerTest.test_zero_cases_and_startpos`
 Expected: PASS; G29 má safe=0, takže 72 MG sedí. Safe test zatiaľ nesmie byť súčasť tohto kroku.
 
-- [x] **Step 6: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
 git add src/eval.asm src/eval_tune.inc tests/test_king_danger.py
@@ -390,7 +390,7 @@ git commit -m "feat: evaluate king zone attackers"
 - Consumes: defended W/B, count/weight/queen a lokál `-184`.
 - Produces: `KD_SAFE_BLOCK` a safe W/B príspevok do existujúceho danger výpočtu.
 
-- [x] **Step 1: Pridať safe-check makro**
+- [ ] **Step 1: Pridať safe-check makro**
 
 Pred `MOB_BLOCK` pridať:
 
@@ -457,7 +457,7 @@ Pred `MOB_BLOCK` pridať:
 %endmacro
 ```
 
-- [x] **Step 2: Spustiť druhý prechod až po oboch defended mapách**
+- [ ] **Step 2: Spustiť druhý prechod až po oboch defended mapách**
 
 Po `.mob_color` slučke a pred `KING SAFETY` pridať:
 
@@ -497,7 +497,7 @@ Po `.mob_color` slučke a pred `KING SAFETY` pridať:
 
 Po bloku pokračuje existujúci king safety s `[rbp-128]=2`; tento index už ďalej nepoužíva.
 
-- [x] **Step 3: Pripočítať safe_units v danger**
+- [ ] **Step 3: Pripočítať safe_units v danger**
 
 V bielej vetve pred cap pridať:
 
@@ -515,12 +515,12 @@ V čiernej vetve pred cap pridať:
     add eax, edx
 ```
 
-- [x] **Step 4: Spustiť kompletný oracle**
+- [ ] **Step 4: Spustiť kompletný oracle**
 
 Run: `tests/tuning/.venv/bin/python tests/test_king_danger.py`
 Expected: 3 testy PASS: G29 + mirror, safe/defended, zero cases.
 
-- [x] **Step 5: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
 git add src/eval.asm tests/test_king_danger.py
@@ -541,7 +541,7 @@ git commit -m "feat: add conservative safe checks to king danger"
 - Consumes: Task 1–3 commity.
 - Produces: zdokumentovaný, reviewnutý kandidát na merge; SPRT rozhodnutie.
 
-- [x] **Step 1: Základná verifikácia**
+- [ ] **Step 1: Základná verifikácia**
 
 ```bash
 make test
@@ -550,11 +550,11 @@ printf '2\nperft 4\nperft 5\nquit\n' | ./chess-static
 
 Expected: regression PASS, 197281, 4865609. `git diff --check` bez chýb.
 
-- [x] **Step 2: Nezávislý review**
+- [ ] **Step 2: Nezávislý review**
 
 Povoliť read-only adversariálny review `git diff master...HEAD`. Kontrola: raw vs filtered attacks, oba pawn smery, queen flag, safe defended strana, cap/znamienka, `rbx` a stack alignment, nulový-delta test. Ak je nález, vrátiť sa k príslušnému TDD tasku.
 
-- [x] **Step 3: Benchmark a strength gate**
+- [ ] **Step 3: Benchmark a strength gate**
 
 ```bash
 make bench-report RUNS=3
@@ -563,7 +563,7 @@ make strength-gate
 
 Zapísať median NPS, spread a strength výsledok. NPS meriť na voľnom stroji.
 
-- [x] **Step 4: SPRT podľa eval pravidla**
+- [ ] **Step 4: SPRT podľa eval pravidla**
 
 ```bash
 make sprt-ab CANDIDATE=./chess-static BASELINE=./chess-static-before-kd EXECUTE=1
@@ -571,7 +571,7 @@ make sprt-ab CANDIDATE=./chess-static BASELINE=./chess-static-before-kd EXECUTE=
 
 `chess-static-before-kd` vytvoriť z čistého parent buildu pred kandidátom a overiť jeho identitu EM0. Neinterpretovať G29 ako Elo dôkaz; rozhodovať podľa SPRT a projektového prahu.
 
-- [x] **Step 5: Aktualizovať dokumentáciu a commit**
+- [ ] **Step 5: Aktualizovať dokumentáciu a commit**
 
 Do `AGENTS.md` doplniť nové KD konštanty a safe-check limit; do `ENGINE_STATE.md` MG model a lokálne defended mapy; do `ENGINE_VALIDATION.md` presné test/bench/gate/SPRT výsledky; do `SESSION_LOG.md` G29 oracle 72 MG, safe prípady 64/52 MG a finálny verdikt.
 
@@ -581,15 +581,3 @@ git commit -m "docs: record king danger validation"
 ```
 
 Ak sú niektoré ignorované dokumenty už trackované, použiť `git add -f` iba na ne. Nespracovať predexistujúce dirty README/tuning/SPRT súbory.
-
----
-
-## Výsledok validácie (Task 4, 2026-12-14) — REJECT
-
-- **Commity:** `f14717b` (oracle), `f626d16` (attack count/weight + defended mapy), `1535a5e` (fix pešiackych masiek), `7a5a491` (gated safe checks), `6719b3e` (fix skórovania všetkých figúr rovnakého typu po whole-branch review).
-- **Build identity:** kandidát `./chess-static` `6719b3e` (`81541e88d02d55373c9087fe7d37ab8c550449686efe6573e716e158a20b3eaf`); baseline `./chess-static-before-kd` z čistého `git archive 477ad00` (`25c63557676327add0d5d5cc6e0fe1344af4d3539b7f6c93a3fb0e48cc09cb1e`). EM0 identita overená 100 % zhodou score/nodes/PV/bestmove voči buildu `6719b3e` s `ENABLE_KING_DANGER=0` (startpos d1–12, G29 d12, midgame d12; Arasan d6 18/200).
-- **Korektnosť:** `tests/test_king_danger.py` 4/4 PASS (G29 72 MG, SAFE 64 MG, DEFENDED 52 MG, TWO_ROOKS_SAFE 132 MG, zero cases 0 MG); `make test` PASS; perft 4 = 197 281, perft 5 = 4 865 609; `git diff --check` čistý.
-- **Bench (`make bench-report RUNS=3`):** kandidát median 784 361 NPS (spread 0,38 %, `spread_pct=0`, nodes 1 876 193) vs baseline 863 310 NPS (nodes 2 535 544) → −9,14 % NPS.
-- **Strength gate (`make strength-gate`): FAIL** — BF d14 1/3 (min 1), Arasan d6 13/200 (min 14); baseline `477ad00` aj kd0 build 18/200.
-- **SPRT:** `make sprt-ab CANDIDATE=./chess-static BASELINE=./chess-static-before-kd BASELINE_FROM_TAG=0 OPENINGS_FILE=/var/www/html/chess/utils/LumbrasGigaBase_OTB_0001-1899.pgn EXECUTE=1` → 200 hier **63–54–83** (52,25 %), Elo **+15,6 ± 36,9**, LOS **79,7 %**, **LLR 0,263** (hranice ±2,94). `BASELINE_FROM_TAG=0` bolo nutné, pretože default `1` by nahradil `BASELINE=` starším tagom `master-baseline` (`4e7898d`).
-- **Verdikt: REJECT — nemergovať do `master`.** H1 nebolo dosiahnuté a strength gate zlyhal. `AGENTS.md`, `ENGINE_STATE.md`, `ENGINE_VALIDATION.md` a `SESSION_LOG.md` (lokálne gitignored súbory v hlavnom checkouti, netrackované v gite) sú aktualizované v mieste; do gitu sa commituje iba tento trackovaný plán.

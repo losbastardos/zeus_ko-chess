@@ -16,10 +16,6 @@
 %define EVAL_DEBUG_DUMP 0
 %endif
 
-%ifndef ENABLE_KING_DANGER
-%define ENABLE_KING_DANGER 1
-%endif
-
 ; Bitboard layout helper konstanty (infra vrstva; bez zmeny evaluacnej logiky).
 BB_SLOT_BYTES         equ 8
 BB_COLOR_STRIDE_BYTES equ 48      ; 6 slotov * 8B (P,N,B,R,Q,K)
@@ -171,158 +167,8 @@ extern nnue3_eval, nnue3_ready
 extern prof_evals
 extern moved_piece, captured_piece, promo_pieces
 extern bb_pieces, bb_side, bb_occ
-extern bb_knight_attacks, bb_king_zone2, bb_king_attacks
+extern bb_knight_attacks, bb_king_zone2
 extern bb_attacks_bishop, bb_attacks_rook, bb_attacks_queen
-
-%macro KD_MOB_HOOK 0
-%if ENABLE_KING_DANGER
-    mov rdi, [rbp - 128]
-    mov rdx, rdi
-    shl rdx, 3
-    lea rsi, [rbp - 136]
-    sub rsi, rdx
-    or [rsi], rcx
-    and rcx, [rbp - 112]
-    mov rax, rcx
-    mov rdx, rdi
-    shl rdx, 3
-    lea rsi, [rbp - 88]
-    sub rsi, rdx
-    mov rdx, [rsi]
-    and rax, rdx
-    jz %%done
-    lea rsi, [rbp - 152]
-    inc dword [rsi + rdi*4]
-    lea rsi, [king_attack_weights]
-    movzx eax, byte [rsi + r14]
-    lea rsi, [rbp - 160]
-    add [rsi + rdi*4], eax
-    cmp r14d, QUEEN
-    jne %%done
-    mov byte [rbp - 164 + rdi], 1
-%%done:
-%else
-    and rcx, [rbp - 112]
-%endif
-%endmacro
-
-%macro KD_DEFEND_COLOR 0
-%if ENABLE_KING_DANGER
-    mov rdi, [rbp - 128]
-    mov rdx, rdi
-    shl rdx, 2
-    lea rsi, [rbp - 64]
-    sub rsi, rdx
-    mov eax, [rsi]
-    lea rdx, [bb_king_attacks]
-    mov rax, [rdx + rax*8]
-    mov rdx, rdi
-    shl rdx, 3
-    lea rsi, [rbp - 136]
-    sub rsi, rdx
-    or [rsi], rax
-    mov rdx, rdi
-    shl rdx, 3
-    lea rsi, [rbp - 8]
-    sub rsi, rdx
-    mov rax, [rsi]
-    test r13d, r13d
-    jnz %%black
-    mov rcx, rax
-    shl rcx, 7
-    mov rdx, [file_masks + 56]
-    not rdx
-    and rcx, rdx
-    shl rax, 9
-    mov rdx, [file_masks]
-    not rdx
-    and rax, rdx
-    jmp %%save
-%%black:
-    mov rcx, rax
-    shr rcx, 7
-    mov rdx, [file_masks]
-    not rdx
-    and rcx, rdx
-    shr rax, 9
-    mov rdx, [file_masks + 56]
-    not rdx
-    and rax, rdx
-%%save:
-    or rcx, rax
-    mov rdi, [rbp - 128]
-    mov rdx, rdi
-    shl rdx, 3
-    lea rsi, [rbp - 136]
-    sub rsi, rdx
-    or [rsi], rcx
-%endif
-%endmacro
-
-%macro KD_SAFE_BLOCK 3
-%if ENABLE_KING_DANGER
-    mov r14d, %2
-    mov rdi, [rbp - 128]
-    lea rsi, [rbp - 68]
-    mov eax, [rsi + rdi*4]
-%if %3 == 0
-    lea rdx, [bb_knight_attacks]
-    mov rax, [rdx + rax*8]
-%else
-    mov rdx, [bb_occ]
-  %if %3 == 1
-    call bb_attacks_bishop
-  %elif %3 == 2
-    call bb_attacks_rook
-  %else
-    call bb_attacks_queen
-  %endif
-%endif
-    mov [rbp - 184], rax
-    mov rax, [rbp - 120]
-    mov rbx, [rax + %1]
-%%loop:
-    test rbx, rbx
-    jz %%done
-    bsf r12, rbx
-    lea rax, [rbx - 1]
-    and rbx, rax
-%if %3 == 0
-    lea rax, [bb_knight_attacks]
-    mov rcx, [rax + r12*8]
-%else
-    mov eax, r12d
-    mov rdx, [bb_occ]
-  %if %3 == 1
-    call bb_attacks_bishop
-  %elif %3 == 2
-    call bb_attacks_rook
-  %else
-    call bb_attacks_queen
-  %endif
-    mov rcx, rax
-%endif
-    and rcx, [rbp - 112]
-    and rcx, [rbp - 184]
-    mov rdi, [rbp - 128]
-    xor edi, 1
-    mov rdx, rdi
-    shl rdx, 3
-    lea rsi, [rbp - 136]
-    sub rsi, rdx
-    mov rdx, [rsi]
-    not rdx
-    and rcx, rdx
-    jz %%loop
-    mov rdi, [rbp - 128]
-    lea rsi, [king_attack_weights]
-    movzx eax, byte [rsi + r14]
-    lea rsi, [rbp - 172]
-    add [rsi + rdi*4], eax
-    jmp %%loop
-%%done:
-%endif
-%endmacro
 
 ; ============================================================
 ; MOB_BLOCK slot_off, typ, atk, outpost - mobilita jedneho typu figury
@@ -402,7 +248,7 @@ extern bb_attacks_bishop, bb_attacks_rook, bb_attacks_queen
   %endif
     mov rcx, rax
 %endif
-    KD_MOB_HOOK
+    and rcx, [rbp - 112]
     popcnt rcx, rcx
     ; MG mobility: w * (count - baseline)
     mov eax, ecx
@@ -657,7 +503,7 @@ evaluate:
     inc qword [prof_evals]
     push rbp
     mov rbp, rsp
-    sub rsp, 192
+    sub rsp, 128
     push rbx
     push r12
     push r13
@@ -779,10 +625,6 @@ evaluate:
     ; [rbp-96] = zona2 bieleho krala, [rbp-88] = zona2 cierneho krala
     ; [rbp-112] = invertovana vlastna maska (mobility), [rbp-120] = base
     ;   bb_pieces slotov, [rbp-128] = color idx (mobility)
-    ; [rbp-136/-144] = defended W/B qword
-    ; [rbp-152/-148] = count W/B dword, [rbp-160/-156] = weight W/B dword
-    ; [rbp-164/-163] = queen flag W/B byte, [rbp-172/-168] = safe W/B dword
-    ; [rbp-184] = docasna check maska qword
     xor eax, eax
     mov [rbp - 8], rax
     mov [rbp - 16], rax
@@ -820,13 +662,6 @@ evaluate:
     mov ecx, [rbp - 68]
     mov rdx, [rax + rcx*8]
     mov [rbp - 88], rdx
-%if ENABLE_KING_DANGER
-    lea rdi, [rbp - 192]
-    mov ecx, 7
-    xor eax, eax
-    rep stosq
-    mov qword [rbp - 136], 0
-%endif
 
     ; ---- hlavny piece scan: priama BB iteracia cez bb_pieces[12] ----
     ; (piece-list infra odstranena; suma per-piece prispevkov je na
@@ -1034,44 +869,11 @@ evaluate:
     MOB_BLOCK 8,  BISHOP, 1, 1
     MOB_BLOCK 16, ROOK,   2, 0
     MOB_BLOCK 24, QUEEN,  3, 0
-    KD_DEFEND_COLOR
     lea rbx, [board]
 
     inc qword [rbp - 128]
     cmp qword [rbp - 128], 2
     jl .mob_color
-
-%if ENABLE_KING_DANGER
-    mov qword [rbp - 128], 0
-.kd_safe_color:
-    mov rdi, [rbp - 128]
-    cmp dword [rbp - 152 + rdi*4], KD_MIN_ATTACKERS
-    jl .kd_safe_next
-    cmp byte [rbp - 164 + rdi], 0
-    je .kd_safe_next
-    mov r12, rdi
-    mov r13d, r12d
-    shl r13d, 3
-    lea rax, [bb_side]
-    mov rax, [rax + r12*8]
-    not rax
-    mov [rbp - 112], rax
-    lea rax, [r12 + r12*2]
-    shl rax, 4
-    lea rdx, [bb_pieces]
-    add rax, rdx
-    add rax, BB_KNIGHT_SLOT_OFF
-    mov [rbp - 120], rax
-    KD_SAFE_BLOCK 0, KNIGHT, 0
-    KD_SAFE_BLOCK 8, BISHOP, 1
-    KD_SAFE_BLOCK 16, ROOK, 2
-    KD_SAFE_BLOCK 24, QUEEN, 3
-.kd_safe_next:
-    inc qword [rbp - 128]
-    cmp qword [rbp - 128], 2
-    jl .kd_safe_color
-    lea rbx, [board]
-%endif
 
     ; ================= KING SAFETY (iba MG) =================
     ; plati na vlastnej polovici (biely rank 0-3, cierny 4-7):
@@ -1277,45 +1079,6 @@ evaluate:
 .trop_b_cap:
     imul eax, eax, TROPISM_SCALE
     sub r15d, eax               ; cierny profituje (penalty pre bieleho)
-
-%if ENABLE_KING_DANGER
-    mov ecx, [rbp - 152]
-    cmp ecx, KD_MIN_ATTACKERS
-    jl .kd_white_done
-    cmp byte [rbp - 164], 0
-    je .kd_white_done
-    mov eax, [rbp - 160]
-    dec ecx
-    imul eax, ecx
-    imul eax, KD_ATTACK_SCALE
-    mov edx, [rbp - 172]
-    imul edx, KD_SAFE_SCALE
-    add eax, edx
-    cmp eax, KD_CAP
-    jle .kd_white_cap
-    mov eax, KD_CAP
-.kd_white_cap:
-    add r15d, eax
-.kd_white_done:
-    mov ecx, [rbp - 148]
-    cmp ecx, KD_MIN_ATTACKERS
-    jl .kd_black_done
-    cmp byte [rbp - 163], 0
-    je .kd_black_done
-    mov eax, [rbp - 156]
-    dec ecx
-    imul eax, ecx
-    imul eax, KD_ATTACK_SCALE
-    mov edx, [rbp - 168]
-    imul edx, KD_SAFE_SCALE
-    add eax, edx
-    cmp eax, KD_CAP
-    jle .kd_black_cap
-    mov eax, KD_CAP
-.kd_black_cap:
-    sub r15d, eax
-.kd_black_done:
-%endif
 
 %if EVAL_DEBUG_DUMP = 1
     ; DEBUG dump
