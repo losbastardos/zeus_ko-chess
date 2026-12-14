@@ -11,6 +11,8 @@
 
 DEFAULT REL
 
+global search_ply
+
 ; A/B diagnostika heuristik (default = zapnute)
 %ifndef ENABLE_PROBCUT
 %define ENABLE_PROBCUT 1

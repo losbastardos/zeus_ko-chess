@@ -473,6 +473,7 @@ search_best_move:
     mov [root_diag_nodes_start], r9
     push rcx
     call make_move
+    inc qword [search_ply]
     mov rcx, [rsp]          ; obnov index
 
     mov rdi, r15
@@ -531,6 +532,7 @@ search_best_move:
     pop rcx                 ; obnov index
     neg eax
 .root_searched:
+    dec qword [search_ply]
     call unmake_move
     mov byte [trace_root_target], 0
     pop rcx                 ; index pushnuty pred make_move
@@ -570,7 +572,7 @@ search_best_move:
     mov r8, [nodes_searched]
     sub r8, [root_diag_nodes_start]
     mov [root_diag_nodes + rdx*8], r8
-    mov bx, word [pv_table]
+    mov bx, word [pv_table + 128]
     mov [root_diag_pv0 + rdx*2], bx
     inc dword [root_diag_count]
 .root_diag_done:
@@ -670,9 +672,9 @@ search_best_move:
     lea rdi, [root_pv_table]     ; prvy tah root PV
     mov [rdi], r14w
 
-    mov rcx, [pv_len]            ; dlzka child PV (ply 0, lebo root negamax bezi na ply 0)
+    mov rcx, [pv_len + 8]        ; dlzka child PV (root dieta je na ply 1)
     mov rbx, rcx
-    lea rsi, [pv_table]          ; child PV zaciatok
+    lea rsi, [pv_table + 128]    ; child PV zaciatok
     lea rdi, [root_pv_table + 2] ; parent za prvym tahom
     rep movsw
 

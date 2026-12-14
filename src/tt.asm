@@ -29,7 +29,7 @@ section .text
 global tt_init, tt_clear, tt_probe, tt_store, lmr_reduction, tt_generation
 
 extern tt_base, tt_bytes, tt_mask, lmr_table
-extern uci_threads
+extern uci_threads, search_ply
 
 ; ============================================================
 ; tt_init - alokuje TT podla velkosti v MB
@@ -171,6 +171,18 @@ tt_probe:
     jb .move_only
 
     mov eax, dword [r11 + 12]      ; stored score
+    ; Matove skore je v TT nezavisle od ply; pri citani ho vrat na aktualny ply.
+    cmp eax, MATE_SCORE - 1000
+    jge .probe_mate_positive
+    cmp eax, -MATE_SCORE + 1000
+    jle .probe_mate_negative
+    jmp .probe_score_ready
+.probe_mate_positive:
+    sub eax, dword [search_ply]
+    jmp .probe_score_ready
+.probe_mate_negative:
+    add eax, dword [search_ply]
+.probe_score_ready:
     movzx r10d, byte [r11 + 11]    ; flag + vek (bity 2-3); pri probe vek ignorujeme
     and r10d, 3
 
@@ -248,6 +260,18 @@ tt_store:
     ja .done
 
 .do_store:
+    ; Mat ulozit relativne k aktualnemu ply, nie k rootu searchu.
+    cmp edx, MATE_SCORE - 1000
+    jge .store_mate_positive
+    cmp edx, -MATE_SCORE + 1000
+    jle .store_mate_negative
+    jmp .store_score_ready
+.store_mate_positive:
+    add edx, dword [search_ply]
+    jmp .store_score_ready
+.store_mate_negative:
+    sub edx, dword [search_ply]
+.store_score_ready:
     ; lock-free: payload (8B) najprv, mfence, potom hash (8B).
     ; x86 garantuje atomicitu aligned 8B zapisov; tt_probe cita hash az
     ; po payloade, takze torn read da len validny (starsi) zaznam.
