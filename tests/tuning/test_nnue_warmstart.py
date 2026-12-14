@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -120,6 +121,44 @@ class TestWarmstart(unittest.TestCase):
         self.assertIn("NNUE_FILE", text)
         self.assertLess(text.index("setoption name NnueFile"),
                         text.index("setoption name EvalMode"))
+
+
+def _write_sparse_toy_nnue(path: Path, H: int, w1s: np.ndarray, w1o: np.ndarray) -> Path:
+    blob = b"".join([
+        struct.pack("<8I", 0x45554E4E, 3, 1, 0, 40960, H, 5, 5),
+        np.zeros(2 * H, dtype="<i2").tobytes(),
+        w1s.astype("i1").tobytes(),
+        w1o.astype("i1").tobytes(),
+        struct.pack("<i", 0),
+        np.zeros(2 * H, dtype="<i2").tobytes(),
+    ])
+    path.write_bytes(blob)
+    return path
+
+
+class TestNetStatsRegression(unittest.TestCase):
+    def test_net_stats_abs_handles_int8_min_minus_128(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            H = 4
+            w1s = np.zeros((40960, H), dtype=np.int16)
+            w1o = np.zeros((40960, H), dtype=np.int16)
+            w1s[0, 0] = -128
+            w1s[1, 1] = 127
+            w1o[2, 2] = -128
+            net = oracle.NNUE3(str(_write_sparse_toy_nnue(Path(tmp) / "neg128.nnue", H, w1s, w1o)))
+            self.assertEqual(oracle.net_stats(net)["w1_absmax_q"], 128)
+
+    def test_net_stats_abs_all_minus_128_not_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            H = 4
+            w1s = np.zeros((40960, H), dtype=np.int16)
+            w1o = np.zeros((40960, H), dtype=np.int16)
+            w1s[:, :2] = -128
+            w1o[:, :2] = -128
+            net = oracle.NNUE3(str(_write_sparse_toy_nnue(Path(tmp) / "only_neg128.nnue", H, w1s, w1o)))
+            st = oracle.net_stats(net)
+            self.assertEqual(st["w1_absmax_q"], 128)
+            self.assertAlmostEqual(st["w1_nonzero_pct"], 50.0)
 
 
 if __name__ == "__main__":

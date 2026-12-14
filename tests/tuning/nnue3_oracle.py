@@ -124,7 +124,8 @@ def net_stats(net: NNUE3) -> dict:
     b1s, b1o, w1s, w1o, _, _ = _np_weights(net)
     nz = int(np.count_nonzero(w1s) + np.count_nonzero(w1o))
     total = int(w1s.size + w1o.size)
-    absmax = int(max(np.abs(w1s).max(), np.abs(w1o).max()))
+    absmax = int(max(np.abs(w1s.astype(np.int16)).max(),
+                     np.abs(w1o.astype(np.int16)).max()))
     return {
         "H": int(net.H),
         "shift_acc": int(net.shift_acc),
