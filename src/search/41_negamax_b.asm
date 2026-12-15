@@ -82,7 +82,7 @@
 
     lea rdi, [trace_w_reply_prefix]
     call write_cstr
-    movzx rax, word [rbp - 584 + rcx*2]
+    movzx rax, word [rbp - NEG_MOVBUF_OFF + rcx*8 + 4]
     call uci_print_move_token
 
     lea rdi, [trace_w_alpha]
@@ -289,7 +289,7 @@
     cmp eax, ebx
     jle .alpha_update
     mov ebx, eax
-    movzx r13d, word [rbp - 584 + rcx*2]   ; best move
+    movzx r13d, word [rbp - NEG_MOVBUF_OFF + rcx*8 + 4]   ; best move
 
 .alpha_update:
     cmp eax, dword [rbp - 16]
@@ -307,7 +307,7 @@
     mov rbx, rax
     shl rbx, 7
     lea rdi, [pv_table + rbx]
-    movzx ecx, word [rbp - 584 + rcx*2]   ; aktualny tah
+    movzx ecx, word [rbp - NEG_MOVBUF_OFF + rcx*8 + 4]   ; aktualny tah
     mov [rdi], cx
 
     ; skopiruj child PV (ply+1) za prvy tah
@@ -340,7 +340,7 @@
     jl .no_cutoff
 
     ; --- beta cutoff: aktualizuj killers/history/cap_history/countermove ---
-    movzx eax, word [rbp - 584 + rcx*2]
+    movzx eax, word [rbp - NEG_MOVBUF_OFF + rcx*8 + 4]
     mov r9d, eax
     shr r9d, 12
     test r9d, r9d

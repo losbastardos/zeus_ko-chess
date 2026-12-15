@@ -38,8 +38,7 @@ negamax:
     jmp .neg_exit
 .ply_cap_ok:
 
-    sub rsp, 2640           ; 512B move_list kopia + 1KB ordering klucov
-                            ; + 1KB live-history indexov + lokaly
+    sub rsp, NEG_FRAME_SIZE ; 8B packed zaznamy (max 255) + lokaly do [rbp-88]
                             ; [rbp-72] = singular_move (0=normalny), [rbp-48] = tt_score
 
     mov [rbp - 8], rdi      ; depth
@@ -222,15 +221,15 @@ negamax:
     movzx r15, word [move_count]
     test r15, r15
     jz .probcut_done
-    ; uloz move_list do docasneho miesta (reuse [rbp-584] = kopia zoznamu)
+    ; uloz move_list do 8B zaznamov (rekurzia prepise globalny move_list)
     lea rsi, [move_list]
-    lea rdi, [rbp - 584]
+    lea rdi, [rbp - NEG_MOVBUF_OFF + 4]
     movzx rcx, word [move_count]
 .pc_copy:
     mov ax, [rsi]
     mov [rdi], ax
     add rsi, 2
-    add rdi, 2
+    add rdi, 8
     dec rcx
     jnz .pc_copy
     ; precist cez brania (flags == 0 ale board[to] != EMPTY)
@@ -238,7 +237,7 @@ negamax:
 .pc_loop:
     cmp rcx, r15
     jge .probcut_done
-    movzx rax, word [rbp - 584 + rcx*2]
+    movzx rax, word [rbp - NEG_MOVBUF_OFF + rcx*8 + 4]
     ; je to branie? (to = board[to] != EMPTY a flags != promo/castle/ep simple)
     mov r9d, eax
     shr r9d, 12
@@ -560,18 +559,6 @@ negamax:
     jmp .neg_exit
 
 .has_moves:
-    ; lokalna kopia zoznamu tahov, lebo rekurzia prepise globalny move_list
-    lea rsi, [move_list]
-    lea rdi, [rbp - 584]
-    mov rcx, r15
-.copy_loop:
-    mov ax, [rsi]
-    mov [rdi], ax
-    add rsi, 2
-    add rdi, 2
-    dec rcx
-    jnz .copy_loop
-
     ; countermove kluc: tah odohrany na ply-1 (0 = root/null ply)
     mov rax, [search_ply]
     test rax, rax
@@ -583,16 +570,41 @@ negamax:
     xor eax, eax
 .prev_move_done:
     mov [rbp - 60], eax
+    ; hoist riadkov cont_history / cont_history2 pre cely uzol
+    mov qword [rbp - NEG_ROW1], 0
+    mov qword [rbp - NEG_ROW2], 0
+    test eax, eax
+    jz .rows_ready
+    shr eax, 6
+    and eax, 0x3F
+    shl rax, 13                 ; prev_to * 4096 slov * 2B
+    lea rdx, [cont_history]
+    add rdx, rax
+    mov [rbp - NEG_ROW1], rdx
+    mov rax, [search_ply]
+    cmp rax, 2
+    jb .rows_ready
+    lea rdx, [move_stack]
+    movzx ecx, word [rdx + rax*2 - 4]
+    test ecx, ecx
+    jz .rows_ready
+    shr ecx, 6
+    and ecx, 0x3F
+    shl rcx, 13
+    lea rdx, [cont_history2]
+    add rdx, rcx
+    mov [rbp - NEG_ROW2], rdx
+.rows_ready:
 
-    ; --- predvypocet ordering klucov (jeden SEE pass pre brania) ---
-    ; kluce: [rbp-1608 + i*4]; zle brania (SEE<0) = kluc SEE < 0 (pod tiche)
+    ; --- predvypocet ordering klucov priamo z move_list (ziadne funkcie) ---
     xor rcx, rcx
 .key_loop:
     cmp rcx, r15
     jge .key_done
 
-    movzx rax, word [rbp - 584 + rcx*2]
-    mov dword [rbp - 2632 + rcx*4], -1
+    lea rsi, [move_list]
+    movzx rax, word [rsi + rcx*2]
+    mov word [rbp - NEG_MOVBUF_OFF + rcx*8 + 6], 0xFFFF
     xor edx, edx                 ; kluc = 0
 
     mov r9, rax
@@ -623,9 +635,6 @@ negamax:
     ; SEE ordering zlych brani (see < 0 za tiche tahy) je ZATIAL VYPNUTE:
     ; meranie d8 startpos/e4e5 = 8094/22243 uzlov (+29%/+28%) - quiet
     ; ordering v tomto engine nie je dostatocne silny, aby ich predbehol.
-    ; Povodny kod: push rcx / call see / pop rcx / test eax,eax /
-    ;   js .key_bad_capture / movzx rax, word [rbp - 584 + rcx*2]
-    movzx rax, word [rbp - 584 + rcx*2]
     ; dobre branie: 200000 + MVV-LVA (+ live cap_history v selection)
     movzx edi, ax
     shr rdi, 6
@@ -687,45 +696,33 @@ negamax:
     add edx, 45000               ; pod killerom, nad history
 
 .key_cont_history:
-    ; 1-ply continuation history bonus: [prev_to][from][to]
-    movzx edi, word [rbp - 60]
-    shr edi, 6
-    and edi, 0x3F                ; prev to
-    shl edi, 12                  ; prev_to * 4096
-    mov r9d, eax
-    and r9d, 0x3F                ; from
-    shl r9d, 6
-    add edi, r9d
-    mov r9d, eax
-    shr r9d, 6
-    and r9d, 0x3F                ; to
-    add edi, r9d
-    lea r9, [cont_history]
+    ; 1-ply continuation history bonus z predpocitaneho riadku [rbp-NEG_ROW1]
+    mov r9, [rbp - NEG_ROW1]
+    test r9, r9
+    jz .key_cont2
+    mov edi, eax
+    and edi, 0x3F
+    shl edi, 6
+    mov esi, eax
+    shr esi, 6
+    and esi, 0x3F
+    add edi, esi
     movzx esi, word [r9 + rdi*2]
     sar esi, 2                   ; 1/4 vahy, nech neprebije history/killer/CM
     add edx, esi
 
-    ; 2-ply continuation history bonus: [prev2_to][from][to]
-    ; (tah na ply-2, ak existuje; mensia vaha ako 1-ply)
-    mov r9, [search_ply]
-    cmp r9, 2
-    jb .key_tt_check
-    lea r8, [move_stack]
-    movzx edi, word [r8 + r9*2 - 4]
-    test edi, edi
+.key_cont2:
+    ; 2-ply continuation history bonus z riadku [rbp-NEG_ROW2]
+    mov r9, [rbp - NEG_ROW2]
+    test r9, r9
     jz .key_tt_check
-    shr edi, 6
-    and edi, 0x3F                ; prev2 to
-    shl edi, 12                  ; prev2_to * 4096
-    mov r9d, eax
-    and r9d, 0x3F                ; from
-    shl r9d, 6
-    add edi, r9d
-    mov r9d, eax
-    shr r9d, 6
-    and r9d, 0x3F                ; to
-    add edi, r9d
-    lea r9, [cont_history2]
+    mov edi, eax
+    and edi, 0x3F
+    shl edi, 6
+    mov esi, eax
+    shr esi, 6
+    and esi, 0x3F
+    add edi, esi
     movzx esi, word [r9 + rdi*2]
     sar esi, 4                   ; 1/16 vahy
     add edx, esi
@@ -773,7 +770,9 @@ negamax:
     shr r9d, 6
     and r9d, 0x3F
     add edi, r9d
-    mov [rbp - 2632 + rcx*4], edi
+    ; history[parent_side] moze zmenit null-move vnuk -> live reload (bit 14)
+    or edi, 0x4000
+    mov [rbp - NEG_MOVBUF_OFF + rcx*8 + 6], di
     jmp .key_tt_bonus
 .live_ep:
     xor esi, esi
@@ -791,14 +790,15 @@ negamax:
     imul r9d, r9d, 6
     add edi, r9d
     add edi, esi
-    or edi, 0x80000000
-    mov [rbp - 2632 + rcx*4], edi
+    or edi, 0x8000
+    mov [rbp - NEG_MOVBUF_OFF + rcx*8 + 6], di
 .key_tt_bonus:
     cmp r14w, ax                 ; TT tah ma absolutnu prioritu
     jne .key_store
     add edx, 1000000
 .key_store:
-    mov [rbp - 1608 + rcx*4], edx
+    mov [rbp - NEG_MOVBUF_OFF + rcx*8], edx
+    mov [rbp - NEG_MOVBUF_OFF + rcx*8 + 4], ax
     inc rcx
     jmp .key_loop
 .key_done:
@@ -890,23 +890,24 @@ negamax:
 .sel_loop:
     cmp r8, r15
     jge .sel_done
-    mov edx, [rbp - 1608 + r8*4]
+    mov rax, [rbp - NEG_MOVBUF_OFF + r8*8]
+    mov edx, eax
     test edx, edx
     js .sel_cmp                  ; zly branie (kluc < 0): bez live addend
-    mov esi, [rbp - 2632 + r8*4]
-    cmp esi, -1
-    je .sel_cmp                  ; ziaden live addend
-    mov edi, esi
-    and esi, 0x7FFFFFFF
-    test edi, edi
-    js .sel_caplive_load
-    lea rdi, [history]
-    movzx r9d, word [rdi + rsi*2]
+    shr rax, 48                  ; ax = live16
+    cmp ax, -1
+    je .sel_cmp
+    test ax, 0x4000
+    jnz .sel_hist_load
+    and eax, 0x3FFF              ; cap_history idx
+    lea rdi, [cap_history]
+    movzx r9d, word [rdi + rax*2]
     add edx, r9d
     jmp .sel_cmp
-.sel_caplive_load:
-    lea rdi, [cap_history]
-    movzx r9d, word [rdi + rsi*2]
+.sel_hist_load:
+    and eax, 0x3FFF              ; history idx
+    lea rdi, [history]
+    movzx r9d, word [rdi + rax*2]
     add edx, r9d
 .sel_cmp:
     cmp edx, r11d
@@ -920,22 +921,14 @@ negamax:
 .sel_done:
     cmp r10, rcx
     je .sel_picked
-    mov ax, [rbp - 584 + rcx*2]
-    mov dx, [rbp - 584 + r10*2]
-    mov [rbp - 584 + rcx*2], dx
-    mov [rbp - 584 + r10*2], ax
-    mov edx, [rbp - 1608 + rcx*4]
-    mov esi, [rbp - 1608 + r10*4]
-    mov [rbp - 1608 + rcx*4], esi
-    mov [rbp - 1608 + r10*4], edx
-    mov edx, [rbp - 2632 + rcx*4]
-    mov esi, [rbp - 2632 + r10*4]
-    mov [rbp - 2632 + rcx*4], esi
-    mov [rbp - 2632 + r10*4], edx
+    mov rax, [rbp - NEG_MOVBUF_OFF + rcx*8]
+    mov rdx, [rbp - NEG_MOVBUF_OFF + r10*8]
+    mov [rbp - NEG_MOVBUF_OFF + rcx*8], rdx
+    mov [rbp - NEG_MOVBUF_OFF + r10*8], rax
 
 .sel_picked:
 
-    movzx rax, word [rbp - 584 + rcx*2]
+    movzx rax, word [rbp - NEG_MOVBUF_OFF + rcx*8 + 4]
 
     ; --- excluded move skip (singular sub-search) ---
     ; ak singular_excl != 0, preskoc excluded tah
@@ -1007,7 +1000,7 @@ negamax:
     mov esi, eax
     pop rdx
     pop rcx
-    movzx rax, word [rbp - 584 + rcx*2]   ; obnov tah pre make_move
+    movzx rax, word [rbp - NEG_MOVBUF_OFF + rcx*8 + 4]   ; obnov tah pre make_move
     cmp esi, edx
     jge .no_cap_see_prune
     inc rcx
@@ -1135,7 +1128,7 @@ negamax:
     mov esi, eax            ; SEE vysledok (see prepisalo rax aj rdx)
     pop rdx                 ; prah
     pop rcx
-    movzx rax, word [rbp - 584 + rcx*2]   ; obnov tah pre make_move
+    movzx rax, word [rbp - NEG_MOVBUF_OFF + rcx*8 + 4]   ; obnov tah pre make_move
     cmp esi, edx
     jge .no_see_prune
     inc rcx                 ; preskoc tah
