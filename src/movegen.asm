@@ -506,7 +506,10 @@ generate_all_moves:
     ; ================= KRAL + ROSADA =================
 .king:
     call bb_generate_king
+    cmp byte [qs_gen_mode], 0
+    jne .no_castle              ; qsearch mimo sachu rošády neprehladava
     call generate_castling
+.no_castle:
     call filter_legal_moves
 
 

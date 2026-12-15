@@ -18,6 +18,15 @@ global find_king, is_square_attacked, is_in_check, filter_legal_moves
 extern board, side, move_list, move_count, promo_pieces
 extern bb_pieces, bb_side, bb_occ
 extern is_square_attacked_bb
+extern bb_attacks_rook, bb_attacks_bishop
+extern position_hash
+
+section .bss
+last_check_hash: resq 1
+last_check_side: resb 1
+last_check_val:  resb 1
+
+section .text
 
 ; ============================================================
 ; find_king - najde policko krala danej strany
@@ -62,8 +71,20 @@ is_square_attacked:
 ; ============================================================
 is_in_check:
     push rbx
-
-    mov r11d, eax
+    push rcx
+    movzx ecx, al
+    mov rdx, [position_hash]
+    cmp rdx, [last_check_hash]
+    jne .ic_compute
+    cmp cl, [last_check_side]
+    jne .ic_compute
+    movzx eax, byte [last_check_val]
+    pop rcx
+    pop rbx
+    ret
+.ic_compute:
+    mov r11d, ecx
+    mov eax, ecx
     imul eax, 6
     lea rdx, [bb_pieces]
     mov rax, [rdx + rax*8 + 5*8]
@@ -76,10 +97,15 @@ is_in_check:
     test rax, rax
     setnz al
     movzx eax, al
-    pop rbx
-    ret
+    jmp .ic_store
 .not_in_check:
     xor eax, eax
+.ic_store:
+    mov rdx, [position_hash]
+    mov [last_check_hash], rdx
+    mov [last_check_side], cl
+    mov [last_check_val], al
+    pop rcx
     pop rbx
     ret
 
@@ -112,12 +138,15 @@ filter_legal_moves:
 
     sub rsp, 24             ; [rsp] = from, [rsp+8] = pin maska (+8B pad, 16B align)
 
-    call compute_pin_mask
-    mov [rsp + 8], rax
+    ; v sachu pin maska aj tak neplati — najprv sach (casto z cache), az potom piny
     movzx eax, byte [side]
     call is_in_check
     test eax, eax
-    jz .pins_ready
+    jnz .in_check_all
+    call compute_pin_mask
+    mov [rsp + 8], rax
+    jmp .pins_ready
+.in_check_all:
     mov qword [rsp + 8], -1  ; v sachu vsetky tahy cez plnu kontrolu
 .pins_ready:
     ; rbp = cachovany move_count (callees filter_apply_move /
@@ -269,6 +298,29 @@ compute_pin_mask:
     jmp .cpm_done
 .cpm_have_king:
     bsf r14, rax
+    ; fast-path: ak na prazdnej doske nie je na ziadnom luci krala nepriatelsky
+    ; slider prislusneho smeru, ziadny pin neexistuje (2 magic dotazy vs 8 lucov)
+    mov eax, r14d
+    xor edx, edx
+    call bb_attacks_rook
+    mov r10, rax                ; rook luci (r8/r9 clobruje bb_attacks_common)
+    mov eax, r14d
+    xor edx, edx
+    call bb_attacks_bishop
+    mov r11, rax                ; bishop luci
+    movzx ecx, byte [side]
+    xor ecx, 1
+    imul ecx, ecx, 6
+    lea rdx, [bb_pieces]
+    mov rax, [rdx + rcx*8 + 3*8] ; enemy R
+    or rax, [rdx + rcx*8 + 4*8]  ; enemy Q
+    test rax, r10
+    jnz .cpm_walk
+    mov rax, [rdx + rcx*8 + 2*8] ; enemy B
+    or rax, [rdx + rcx*8 + 4*8]  ; enemy Q
+    test rax, r11
+    jz .cpm_done
+.cpm_walk:
     lea rbx, [board]
     lea rdi, [pin_df]
     lea rsi, [pin_dr]
@@ -381,21 +433,14 @@ filter_apply_move:
 
 ; ---------- normalny tah ----------
 .normal:
-    ; najdi vlastny slot obsahujuci fbit (typ hybanej figury)
-    xor ecx, ecx
-.find_m:
-    lea rdi, [bb_pieces]
-    mov edx, r10d
-    add edx, ecx
-    test [rdi + rdx*8], r8
-    jnz .found_m
-    inc ecx
-    cmp ecx, 6
-    jl .find_m
-    jmp .fin                ; nenajdene (nemalo by nastat)
-.found_m:
+    ; board[64] sa pocas filtra nemeni — typ figury je O(1) lookup
+    lea rdi, [board]
+    movzx ecx, byte [rdi + rbx]
+    and ecx, PIECE_MASK
+    dec ecx
     mov r15, rcx
     shl r15, 32
+    lea rdi, [bb_pieces]
     mov edx, r10d
     add edx, ecx
     xor [rdi + rdx*8], r8
@@ -433,28 +478,20 @@ filter_apply_move:
     xor [rdi], r9                   ; bez capture: to sa obsadzuje
     jmp .fin
 .cap:
-    ; najdi superov slot obsahujuci tbit
-    xor ecx, ecx
-.find_c:
-    lea rdi, [bb_pieces]
-    mov edx, r11d
-    add edx, ecx
-    test [rdi + rdx*8], r9
-    jnz .found_c
-    inc ecx
-    cmp ecx, 6
-    jl .find_c
-    jmp .fin
-.found_c:
+    ; typ obete z board[to] (O(1) namiesto skenu slotov)
+    lea rdi, [board]
+    movzx ecx, byte [rdi + r13]
+    and ecx, PIECE_MASK
+    dec ecx
     mov r15b, cl
     inc r15b                        ; captured = typ | enemy<<3
     movzx edx, byte [side]
     xor edx, 1
     shl edx, 3
     or r15b, dl
+    lea rdi, [bb_pieces]
     mov edx, r11d
     add edx, ecx
-    lea rdi, [bb_pieces]
     xor [rdi + rdx*8], r9
     movzx edx, byte [side]
     xor edx, 1
