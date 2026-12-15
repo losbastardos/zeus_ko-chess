@@ -228,7 +228,15 @@ uci_go:
     jle .th_store
     mov rax, 8
 .th_store:
+    cmp eax, [uci_threads]
+    je .th_same
     mov [uci_threads], eax
+    mov edi, [uci_hash_size]
+    call tt_init
+    jmp .th_done
+.th_same:
+    mov [uci_threads], eax
+.th_done:
     mov rdi, rcx
     jmp .go_loop
 

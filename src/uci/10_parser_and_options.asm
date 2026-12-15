@@ -955,7 +955,12 @@ uci_setoption:
     jle .threads_store
     mov eax, 8
 .threads_store:
+    cmp eax, [uci_threads]
+    je .done
     mov [uci_threads], eax
+    ; prechod 1 <-> >1 meni MAP_PRIVATE (THP) na MAP_SHARED pre helperov
+    mov edi, [uci_hash_size]
+    call tt_init
     jmp .done
 
 .done:

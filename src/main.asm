@@ -1339,7 +1339,12 @@ _start:
     jle .threads_store
     mov rax, 8
 .threads_store:
+    cmp eax, [uci_threads]
+    je .threads_done
     mov [uci_threads], eax
+    mov edi, [uci_hash_size]
+    call tt_init
+.threads_done:
 
     cmp byte [uci_requested], 0
     jne .do_uci             ; --uci na cmdline: menu sa preskoci

@@ -384,7 +384,7 @@
     add edi, r10d
     add edi, r9d
     lea r9, [history]
-    mov esi, dword [r9 + rdi*4]
+    movzx esi, word [r9 + rdi*2]
     mov edx, dword [rbp - 8]     ; depth
     imul edx, edx
     add esi, edx
@@ -392,7 +392,7 @@
     jle .cutoff_hist_store
     mov esi, 40000
 .cutoff_hist_store:
-    mov dword [r9 + rdi*4], esi
+    mov [r9 + rdi*2], si
 
     ; continuation history [prev_to][from][to] += depth^2 (quiet cutoff)
     mov r9, [search_ply]
@@ -414,7 +414,7 @@
     and edi, 0x3F                ; to
     add edx, edi
     lea r9, [cont_history]
-    mov esi, dword [r9 + rdx*4]
+    movzx esi, word [r9 + rdx*2]
     mov edi, dword [rbp - 8]     ; depth
     imul edi, edi
     add esi, edi
@@ -422,7 +422,7 @@
     jle .cutoff_cont_store
     mov esi, 40000
 .cutoff_cont_store:
-    mov dword [r9 + rdx*4], esi
+    mov [r9 + rdx*2], si
 .cutoff_cont_done:
 
     ; 2-ply continuation history [prev2_to][from][to] += depth^2 (quiet cutoff)
@@ -445,7 +445,7 @@
     and edi, 0x3F                ; to
     add edx, edi
     lea r9, [cont_history2]
-    mov esi, dword [r9 + rdx*4]
+    movzx esi, word [r9 + rdx*2]
     mov edi, dword [rbp - 8]     ; depth
     imul edi, edi
     sar edi, 2                   ; jemnejsi update nez 1-ply continuation
@@ -458,7 +458,7 @@
     jle .cutoff_cont2_store
     mov esi, 40000
 .cutoff_cont2_store:
-    mov dword [r9 + rdx*4], esi
+    mov [r9 + rdx*2], si
 .cutoff_cont2_done:
 
     ; countermove: uloz tah ako refutaciu opponentovho posledneho tahu
@@ -506,7 +506,7 @@
     add edi, r9d
     lea rsi, [cap_history]
 .cutoff_cap_bonus:
-    mov r9d, dword [rsi + rdi*4]
+    movzx r9d, word [rsi + rdi*2]
     mov edx, dword [rbp - 8]     ; depth
     imul edx, edx
     add r9d, edx
@@ -514,7 +514,7 @@
     jle .cutoff_cap_store
     mov r9d, 40000
 .cutoff_cap_store:
-    mov dword [rsi + rdi*4], r9d
+    mov [rsi + rdi*2], r9w
 .cutoff_done:
     jmp .loop_done
 

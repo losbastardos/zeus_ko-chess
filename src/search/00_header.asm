@@ -128,11 +128,11 @@ nnue_delta_applied: resb 1      ; E10/F2: nnue2_move_delta(_inv) vratil 1
 search_timespec: resq 2
 search_ply:     resq 1          ; vzdialenost od rootu (pre mat skore + kille)
 killers:        resd 2*64       ; dva killer tahy na kazdy ply
-history:        resd 2*64*64    ; [side][from][to] history heuristic
-cap_history:    resd 6*64*6     ; [figura][to][obet] capture history heuristic
+history:        resw 2*64*64    ; [side][from][to] history heuristic (0..40000)
+cap_history:    resw 6*64*6     ; [figura][to][obet] capture history heuristic
 countermoves:   resw 64*64      ; [prev_from][prev_to] -> quiet tah, ktory refutoval
-cont_history:   resd 64*64*64   ; [prev_to][from][to] 1-ply continuation history
-cont_history2:  resd 64*64*64   ; [prev2_to][from][to] 2-ply continuation history
+cont_history:   resw 64*64*64   ; [prev_to][from][to] 1-ply continuation history
+cont_history2:  resw 64*64*64   ; [prev2_to][from][to] 2-ply continuation history
 corr_history:   resd 2*1024     ; [side][hash&1023] eval correction (centipawns*64)
 corr2_history:  resd 12*64      ; [figura][prev_to] countermove eval correction (centipawns*64)
 move_stack:     resw 64         ; tah odohrany na danom ply (0 = null ply)

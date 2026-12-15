@@ -38,19 +38,19 @@ search_best_move:
     cmp rbx, 1
     jne .skip_history_clear
     lea rdi, [history]
-    mov rcx, 2*64*64
+    mov rcx, (2*64*64)/2      ; 16-bit slova -> po dvoch v dworde
     rep stosd
     lea rdi, [cap_history]
-    mov rcx, 6*64*6
+    mov rcx, (6*64*6)/2
     rep stosd
     lea rdi, [countermoves]
     mov rcx, 64*64/2          ; slova -> po dvoch v dworde
     rep stosd
     lea rdi, [cont_history]
-    mov rcx, 64*64*64
+    mov rcx, (64*64*64)/2
     rep stosd
     lea rdi, [cont_history2]
-    mov rcx, 64*64*64
+    mov rcx, (64*64*64)/2
     rep stosd
     lea rdi, [corr_history]
     mov rcx, 2*1024
@@ -339,7 +339,8 @@ search_best_move:
     and r9d, 0x3F
     add edi, r9d
     lea r9, [history]
-    add edx, dword [r9 + rdi*4]
+    movzx edi, word [r9 + rdi*2]
+    add edx, edi
     jmp .root_score_done
 
 .root_cap_ep:
@@ -350,7 +351,8 @@ search_best_move:
     and edi, 0x3F
     imul edi, edi, 6
     lea r9, [cap_history]
-    add edx, dword [r9 + rdi*4]
+    movzx edi, word [r9 + rdi*2]
+    add edx, edi
     jmp .root_score_done
 
 .root_cap_normal:
@@ -393,7 +395,8 @@ search_best_move:
     dec edi
     add r9d, edi
     lea rdi, [cap_history]
-    add edx, dword [rdi + r9*4]
+    movzx r9d, word [rdi + r9*2]
+    add edx, r9d
 
 .root_score_done:
     ; --- TB root ordering bonus ---

@@ -207,7 +207,8 @@ quiescence:
     dec r9d
     add edi, r9d
     lea r9, [cap_history]
-    add edx, dword [r9 + rdi*4]
+    movzx r8d, word [r9 + rdi*2]
+    add edx, r8d
     jmp .qs_score_store
 .qs_score_ep:
     add edx, 200900         ; pesiak (EP) berie pesiaka
@@ -216,7 +217,8 @@ quiescence:
     and r9d, 0x3F           ; to
     imul r9d, r9d, 6        ; (PAWN-1)*384 + to*6 + (PAWN-1)
     lea rdi, [cap_history]
-    add edx, dword [rdi + r9*4]
+    movzx r8d, word [rdi + r9*2]
+    add edx, r8d
 .qs_score_store:
     mov [rbp - 1568 + rcx*4], edx
     inc rcx
