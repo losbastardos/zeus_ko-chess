@@ -58,7 +58,6 @@ tb_probe_dtz:
     ; - stalemate: dtz class draw (0)
     ; - checkmate: dtz class loss (2)
     call generate_all_moves
-    call filter_legal_moves
     movzx eax, word [move_count]
     test eax, eax
     jnz .scan_setup

@@ -4,19 +4,6 @@
 ; Vystup: eax = pocet figurok na sachovnici (0..64)
 ; ============================================================
 tb_piece_count:
-    ; piece-list fast path odstraneny; primarny zdroj je board[64]
-    lea rdx, [board]
-    xor eax, eax
-    xor ecx, ecx
-.scan:
-    cmp ecx, 64
-    jae .done
-    cmp byte [rdx + rcx], EMPTY
-    je .next
-    inc eax
-.next:
-    inc ecx
-    jmp .scan
-.done:
-
+    ; bb_occ je inkrementalne synchronizovany s board[64] (bbtest)
+    popcnt rax, [bb_occ]
     ret
