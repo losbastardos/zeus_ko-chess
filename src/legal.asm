@@ -19,12 +19,15 @@ extern board, side, move_list, move_count, promo_pieces
 extern bb_pieces, bb_side, bb_occ
 extern is_square_attacked_bb
 extern bb_attacks_rook, bb_attacks_bishop
+extern bb_knight_attacks, bb_king_attacks, bb_see_pawn_attackers
 extern position_hash
 
 section .bss
-last_check_hash: resq 1
-last_check_side: resb 1
-last_check_val:  resb 1
+last_check_hash:   resq 1
+last_check_mask:   resq 1
+last_check_side:   resb 1
+last_check_val:    resb 1
+last_check_double: resb 1
 
 section .text
 
@@ -71,41 +74,136 @@ is_square_attacked:
 ; ============================================================
 is_in_check:
     push rbx
-    push rcx
-    movzx ecx, al
+    push r12
+    push r13
+    push r14
+    push r15
+    movzx ebx, al
     mov rdx, [position_hash]
     cmp rdx, [last_check_hash]
     jne .ic_compute
-    cmp cl, [last_check_side]
+    cmp bl, [last_check_side]
     jne .ic_compute
     movzx eax, byte [last_check_val]
-    pop rcx
-    pop rbx
-    ret
+    jmp .ic_ret
 .ic_compute:
-    mov r11d, ecx
-    mov eax, ecx
+    mov eax, ebx
     imul eax, 6
     lea rdx, [bb_pieces]
     mov rax, [rdx + rax*8 + 5*8]
     test rax, rax
     jz .not_in_check
-    bsf rax, rax
-
-    mov ebx, r11d
-    call is_square_attacked_bb
-    test rax, rax
+    bsf r15, rax                ; king_sq
+    mov eax, ebx
+    xor eax, 1
+    imul r11d, eax, 6           ; enemy base slot
+    xor r12d, r12d              ; checkers (figury, ktore sachuju)
+    ; --- pesiaci, jazdci, kral ---
+    mov ecx, ebx
+    xor ecx, 1
+    shl rcx, 6
+    add rcx, r15
+    lea rax, [bb_see_pawn_attackers]
+    mov rax, [rax + rcx*8]
+    lea rdx, [bb_pieces]
+    and rax, [rdx + r11*8]
+    lea rcx, [bb_knight_attacks]
+    mov rcx, [rcx + r15*8]
+    and rcx, [rdx + r11*8 + 8]
+    or r12, rax
+    or r12, rcx
+    lea rax, [bb_king_attacks]
+    mov rax, [rax + r15*8]
+    and rax, [rdx + r11*8 + 40]
+    or r12, rax
+    mov r13, r12                ; check_mask pre leaperov = policko checkera
+    ; --- diagonalni slideri (B/Q) ---
+    mov rdi, [rdx + r11*8 + 16]
+    or rdi, [rdx + r11*8 + 32]
+    test rdi, rdi
+    jz .ic_rook
+    mov eax, r15d
+    mov rdx, [bb_occ]
+    call bb_attacks_bishop
+    mov r14, rax                ; diagonala od krala na prazdnej/aktualnej occ
+    and rax, rdi
+    mov r10, rax                ; iteracna maska B/Q checkerov
+    or r12, r10                 ; zapocitaj sliderov do checkers
+.ic_b_loop:
+    test r10, r10
+    jz .ic_rook
+    bsf rax, r10
+    btr r10, rax
+    mov r11, rax                ; S = checker sq (r8/r9 clobruje bb_attacks_common)
+    mov eax, r11d
+    mov rdx, [bb_occ]
+    call bb_attacks_bishop
+    and rax, r14                ; medzilehle policka medzi kralom a S
+    mov ecx, r11d
+    bts rax, rcx
+    or r13, rax
+    ; obnov enemy base pre dalsi bit (r11 je teraz S)
+    mov eax, ebx
+    xor eax, 1
+    imul r11d, eax, 6
+    jmp .ic_b_loop
+.ic_rook:
+    movzx ecx, byte [side]
+    xor ecx, 1
+    imul ecx, ecx, 6
+    lea rdx, [bb_pieces]
+    mov rdi, [rdx + rcx*8 + 24] ; enemy R
+    or rdi, [rdx + rcx*8 + 32]  ; enemy Q
+    test rdi, rdi
+    jz .ic_finish
+    mov eax, r15d
+    mov rdx, [bb_occ]
+    call bb_attacks_rook
+    mov r14, rax
+    and rax, rdi
+    mov r10, rax
+    or r12, r10                 ; zapocitaj sliderov do checkers
+.ic_r_loop:
+    test r10, r10
+    jz .ic_finish
+    bsf rax, r10
+    btr r10, rax
+    mov r11, rax
+    mov eax, r11d
+    mov rdx, [bb_occ]
+    call bb_attacks_rook
+    and rax, r14
+    mov ecx, r11d
+    bts rax, rcx
+    or r13, rax
+    jmp .ic_r_loop
+.ic_finish:
+    test r12, r12
     setnz al
     movzx eax, al
+    lea rdx, [r12 - 1]
+    test r12, rdx
+    setnz dl                    ; dvojity sach?
+    mov [last_check_double], dl
+    test dl, dl
+    jz .ic_store
+    xor r13d, r13d              ; pri dvojitom sachu nie je blokovacie policko
     jmp .ic_store
 .not_in_check:
     xor eax, eax
+    xor r13d, r13d
+    mov byte [last_check_double], 0
 .ic_store:
     mov rdx, [position_hash]
     mov [last_check_hash], rdx
-    mov [last_check_side], cl
+    mov [last_check_mask], r13
+    mov [last_check_side], bl
     mov [last_check_val], al
-    pop rcx
+.ic_ret:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
     pop rbx
     ret
 
@@ -147,7 +245,83 @@ filter_legal_moves:
     mov [rsp + 8], rax
     jmp .pins_ready
 .in_check_all:
-    mov qword [rsp + 8], -1  ; v sachu vsetky tahy cez plnu kontrolu
+    ; v sachu: ne-kralovske tahy musia zasahnut check_mask (checker + blok),
+    ; inak ich netreba draho aplikovat. Double-check ma check_mask = 0.
+    mov rax, [last_check_mask]
+    mov [rsp + 16], rax
+    movzx ebp, word [move_count]
+    xor rcx, rcx
+.check_loop:
+    cmp rcx, rbp
+    jge .done
+    lea rsi, [move_list]
+    movzx r12, word [rsi + rcx*2]
+    mov rax, r12
+    shr rax, 12
+    cmp eax, FLAG_CASTLE
+    je .remove_noapply          ; rosada zo sachu je vzdy nelegalna (aj ked je to tah krala)
+    mov rax, r12
+    and eax, 0x3F
+    lea rdx, [board]
+    movzx edx, byte [rdx + rax]
+    and edx, PIECE_MASK
+    cmp edx, KING
+    je .check_full
+    mov rax, r12
+    shr rax, 12
+    cmp eax, FLAG_ENPASSANT
+    jne .check_mask_test
+    cmp byte [last_check_double], 0
+    je .check_full              ; single check: EP moze zobrat checker mimo to
+    jmp .remove_noapply         ; double check: EP nemoze vyriesit
+.check_mask_test:
+    mov rax, r12
+    shr rax, 6
+    and eax, 0x3F               ; to
+    bt qword [rsp + 16], rax
+    jc .check_full
+.remove_noapply:
+    lea rsi, [move_list]
+    dec ebp
+    mov [move_count], bp
+    cmp rcx, rbp
+    je .remove_noapply_done
+    movzx r8, word [rsi + rbp*2]
+    mov [rsi + rcx*2], r8w
+.remove_noapply_done:
+    jmp .check_loop
+.check_full:
+    call filter_apply_move
+    mov [rsp], rbx
+    movzx eax, byte [side]
+    imul eax, 6
+    lea rdx, [bb_pieces]
+    mov rax, [rdx + rax*8 + 5*8]
+    test rax, rax
+    jz .check_remove
+    bsf rax, rax
+    movzx rbx, byte [side]
+    push rcx
+    call is_square_attacked_bb
+    pop rcx
+    test rax, rax
+    jnz .check_remove
+    inc rcx
+    mov rbx, [rsp]
+    call filter_unmake_move
+    jmp .check_loop
+.check_remove:
+    lea rsi, [move_list]
+    dec ebp
+    mov [move_count], bp
+    cmp rcx, rbp
+    je .check_remove_done
+    movzx r8, word [rsi + rbp*2]
+    mov [rsi + rcx*2], r8w
+.check_remove_done:
+    mov rbx, [rsp]
+    call filter_unmake_move
+    jmp .check_loop
 .pins_ready:
     ; rbp = cachovany move_count (callees filter_apply_move /
     ; is_square_attacked_bb ho zachovavaju cez push/pop pary) —
