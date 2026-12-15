@@ -83,6 +83,15 @@ FUTILITY_MARGIN equ 150         ; futility: margin = FUTILITY_MARGIN * depth (d1
 HISTORY_MALUS_THRESHOLD equ 0   ; history malus: prunej quiet tah za LMP hranicou ak history <= prah
 EVAL_NONE       equ 0x7FFFFF00  ; sentinel: ziadny static eval (uzol v sachu)
 
+; negamax packed move buffer: 8B zaznam {dword key, word move, word live16}
+; live16 = 0xFFFF (ziadny live doplnok), 0x8000|idx (cap_history[idx])
+; alebo 0x4000|idx (history[idx]). Frame musi byt nasobok 16.
+; Frame musi byt nasobok 16 kvoli zarovnaniu rsp pred call.
+NEG_FRAME_SIZE  equ 2144
+NEG_MOVBUF_OFF  equ 2136
+NEG_ROW1        equ 80
+NEG_ROW2        equ 88
+
 %define PROT_READ   1
 %define PROT_WRITE  2
 %define MAP_SHARED  1
