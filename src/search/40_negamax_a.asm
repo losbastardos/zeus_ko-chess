@@ -701,7 +701,7 @@ negamax:
     and r9d, 0x3F                ; to
     add edi, r9d
     lea r9, [cont_history]
-    mov esi, dword [r9 + rdi*4]
+    movzx esi, word [r9 + rdi*2]
     sar esi, 2                   ; 1/4 vahy, nech neprebije history/killer/CM
     add edx, esi
 
@@ -726,7 +726,7 @@ negamax:
     and r9d, 0x3F                ; to
     add edi, r9d
     lea r9, [cont_history2]
-    mov esi, dword [r9 + rdi*4]
+    movzx esi, word [r9 + rdi*2]
     sar esi, 4                   ; 1/16 vahy
     add edx, esi
 .key_tt_check:
@@ -901,11 +901,13 @@ negamax:
     test edi, edi
     js .sel_caplive_load
     lea rdi, [history]
-    add edx, dword [rdi + rsi*4]
+    movzx r9d, word [rdi + rsi*2]
+    add edx, r9d
     jmp .sel_cmp
 .sel_caplive_load:
     lea rdi, [cap_history]
-    add edx, dword [rdi + rsi*4]
+    movzx r9d, word [rdi + rsi*2]
+    add edx, r9d
 .sel_cmp:
     cmp edx, r11d
     jle .sel_next
@@ -1072,7 +1074,7 @@ negamax:
     and r9d, 0x3F           ; to
     add edx, r9d
     lea r9, [history]
-    mov edx, dword [r9 + rdx*4]
+    movzx edx, word [r9 + rdx*2]
     cmp edx, HISTORY_MALUS_THRESHOLD
     jg .no_hist_malus       ; history nad prahom: hladaj
     inc rcx                 ; preskoc tah

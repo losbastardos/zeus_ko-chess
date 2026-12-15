@@ -13,11 +13,14 @@ DEFAULT REL
 
 %define SYS_MMAP    9
 %define SYS_MUNMAP  11
+%define SYS_MADVISE 28
 
 %define PROT_READ   1
 %define PROT_WRITE  2
 %define MAP_SHARED  1
+%define MAP_PRIVATE 2
 %define MAP_ANON    32
+%define MADV_HUGEPAGE 14
 
 section .bss
 
@@ -76,13 +79,27 @@ tt_init:
     xor rdi, rdi                ; addr = NULL
     mov rsi, rbx                ; len
     mov rdx, PROT_READ | PROT_WRITE
-    mov r10, MAP_SHARED | MAP_ANON
+    mov r10d, MAP_SHARED | MAP_ANON
+    cmp dword [uci_threads], 1
+    jg .tt_map_flags_ready
+    mov r10d, MAP_PRIVATE | MAP_ANON  ; single-thread: 2MiB THP (menej TLB miss)
+.tt_map_flags_ready:
     mov r8, -1
     xor r9, r9
     syscall
     test rax, rax
     js .fallback
 
+    cmp dword [uci_threads], 1
+    jg .tt_madvise_done
+    mov rdi, rax
+    mov rsi, rbx
+    mov edx, MADV_HUGEPAGE
+    mov eax, SYS_MADVISE
+    push rdi
+    syscall                     ; zlyhanie THP je nezavadne (4KiB stranky)
+    pop rax
+.tt_madvise_done:
     mov [tt_base], rax
     mov [tt_bytes], rbx
     jmp .mask
