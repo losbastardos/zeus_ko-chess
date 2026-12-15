@@ -75,6 +75,10 @@ global search_ply
 %define ENABLE_SEE_AUDIT 0
 %endif
 
+%ifndef STATIC_ORDERING
+%define STATIC_ORDERING 1
+%endif
+
 UNDO_ENTRY_SIZE      equ 16
 
 ; Search pruning konstanty (E9)
