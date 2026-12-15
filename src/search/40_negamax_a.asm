@@ -451,29 +451,16 @@ negamax:
     cmp qword [search_ply], 60
     jge .skip_null
     ; strana na tahu musi mat aspon jednu nepesiacu figuru (zugzwang)
-    lea rdi, [board]
     movzx ecx, byte [side]
-    shl ecx, 3
-    xor edx, edx
-.nn_scan:
-    movzx eax, byte [rdi + rdx]
-    test eax, eax
-    jz .nn_next
-    mov r8d, eax
-    and r8d, COLOR_MASK
-    cmp r8d, ecx
-    jne .nn_next
-    and eax, PIECE_MASK
-    cmp eax, PAWN
-    je .nn_next
-    cmp eax, KING
-    je .nn_next
-    jmp .nn_ok
-.nn_next:
-    inc edx
-    cmp edx, 64
-    jl .nn_scan
-    jmp .skip_null              ; same pesiaci -> ziadny null move
+    lea rax, [rcx + rcx*2]
+    shl rax, 4                  ; color * 48 (6 slotov * 8B)
+    lea rdi, [bb_pieces]
+    add rdi, rax
+    mov rax, [rdi + 8]          ; N
+    or rax, [rdi + 16]          ; B
+    or rax, [rdi + 24]          ; R
+    or rax, [rdi + 32]          ; Q
+    jz .skip_null
 .nn_ok:
     ; uloz stav na null_stack[ply]
     mov rax, [search_ply]
@@ -490,10 +477,11 @@ negamax:
     mov rcx, [search_ply]
     lea rdx, [move_stack]
     mov word [rdx + rcx*2], 0
-    ; prehod stranu, zrus en passant, prepocitaj hash
+    ; hash delta pred zmenou stavu, prehod strany, zrus EP, hash delta po
+    call hash_delta_state
     xor byte [side], 1
     mov byte [enpassant], 255
-    call compute_hash
+    call hash_delta_state
     inc qword [search_ply]
     ; adaptivna redukcia: R = NULL_MOVE_R + depth/6, t.j. depth - R
     mov rdi, [rbp - 8]
@@ -537,10 +525,8 @@ negamax:
     test r15, r15
     jnz .has_moves
 
-    ; ziadne tahy - mat alebo pat
-    movzx eax, byte [side]
-    call is_in_check
-    test rax, rax
+    ; ziadne tahy - mat alebo pat (in_check uz je v [rbp-44])
+    cmp dword [rbp - 44], 0
     jz .stalemate
     mov eax, dword [search_ply] ; -MATE + ply: rychlejsi mat = lepsie
     sub eax, MATE_SCORE

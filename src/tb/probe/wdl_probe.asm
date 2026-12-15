@@ -42,7 +42,6 @@ tb_probe_wdl_table:
     ; - stalemate: draw
     ; - checkmate: loss
     call generate_all_moves
-    call filter_legal_moves
     movzx eax, word [move_count]
     test eax, eax
     jnz .scan_setup
@@ -117,7 +116,6 @@ tb_probe_wdl_table:
 .wdl_eval:
     ; legal/stalemate guard pre male koncovky (nutne cez legal moves)
     call generate_all_moves
-    call filter_legal_moves
     movzx eax, word [move_count]
     test eax, eax
     jnz .classify
@@ -697,7 +695,6 @@ tb_probe_wdl:
 
     ; legalne tahy (kopiu move_list na stack, rekurzia ho prepise)
     call generate_all_moves
-    call filter_legal_moves
     movzx r12d, word [move_count]
     test r12d, r12d
     jz .done
