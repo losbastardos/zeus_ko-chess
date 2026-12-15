@@ -15,6 +15,9 @@
 %ifndef EVAL_DEBUG_DUMP
 %define EVAL_DEBUG_DUMP 0
 %endif
+%ifndef ENABLE_KING_ATTACK_TROPISM
+%define ENABLE_KING_ATTACK_TROPISM 1
+%endif
 
 ; Bitboard layout helper konstanty (infra vrstva; bez zmeny evaluacnej logiky).
 BB_SLOT_BYTES         equ 8
@@ -247,6 +250,40 @@ extern bb_attacks_bishop, bb_attacks_rook, bb_attacks_queen
     call bb_attacks_queen
   %endif
     mov rcx, rax
+%endif
+%if ENABLE_KING_ATTACK_TROPISM = 1
+    ; útoky na zónu cieľového kráľa ešte pred vylúčením vlastných figúr;
+    ; bit 16 v akumulátore = dáma sa podieľa na útoku do zóny
+    mov r8, rcx
+    test r13d, r13d
+    jnz %%atk_black
+    and r8, [rbp - 88]
+    popcnt r8, r8
+    test r8d, r8d
+    jz %%atk_done
+    cmp r14d, QUEEN
+    jne %%atk_w_score
+    or dword [rbp - 72], 0x10000
+%%atk_w_score:
+    lea r9, [tropism_weights]
+    movzx r9d, byte [r9 + r14]
+    imul r8d, r9d
+    add [rbp - 72], r8d
+    jmp %%atk_done
+%%atk_black:
+    and r8, [rbp - 96]
+    popcnt r8, r8
+    test r8d, r8d
+    jz %%atk_done
+    cmp r14d, QUEEN
+    jne %%atk_b_score
+    or dword [rbp - 76], 0x10000
+%%atk_b_score:
+    lea r9, [tropism_weights]
+    movzx r9d, byte [r9 + r14]
+    imul r8d, r9d
+    add [rbp - 76], r8d
+%%atk_done:
 %endif
     and rcx, [rbp - 112]
     popcnt rcx, rcx
@@ -772,6 +809,7 @@ evaluate:
     add dword [rbp - 56], eax
 
 .collect:
+%if ENABLE_KING_ATTACK_TROPISM = 0
     ; Tropizmus priamo v hlavnom skene: N/B/R/Q vo zone2 cieloveho krala.
     cmp r14d, PAWN
     je .piece_eval_done
@@ -792,6 +830,7 @@ evaluate:
     jmp .col_bishop
 .piece_trop_black:
     add dword [rbp - 76], eax
+%endif
 
 .col_bishop:
     ; zber dat pre bishop pair (pawn masky/file counts sa beru priamo
@@ -1060,10 +1099,45 @@ evaluate:
 .ks_castle_done:
 
     ; ================= KING TROPISM (MG only) =================
-    ; Akumulovany v hlavnom skene cez bb_king_zone2 masky.
 .trop_done:
+%if ENABLE_KING_ATTACK_TROPISM = 1
+    ; Bonus len pre útok s dámou na odkrytého centrálneho kráľa (d/e/f)
+    ; v middlegame; bit 16 odstránime pred capom.
+    cmp dword [rbp - 56], KING_ATK_MIN_PHASE
+    jl .trop_clear_both
+    mov eax, [rbp - 68]
+    and eax, 7
+    cmp eax, 3
+    jb .trop_clear_w
+    cmp eax, 5
+    ja .trop_clear_w
+    test dword [rbp - 72], 0x10000
+    jz .trop_clear_w
+    and dword [rbp - 72], 0xFFFF
+    jmp .trop_check_b
+.trop_clear_w:
+    mov dword [rbp - 72], 0
+.trop_check_b:
+    mov eax, [rbp - 64]
+    and eax, 7
+    cmp eax, 3
+    jb .trop_clear_b
+    cmp eax, 5
+    ja .trop_clear_b
+    test dword [rbp - 76], 0x10000
+    jz .trop_clear_b
+    and dword [rbp - 76], 0xFFFF
+    jmp .trop_apply
+.trop_clear_b:
+    mov dword [rbp - 76], 0
+    jmp .trop_apply
+.trop_clear_both:
+    mov dword [rbp - 72], 0
+    mov dword [rbp - 76], 0
+%endif
 
     ; aplikovat: cap na 16, * TROPISM_SCALE, len v MG
+.trop_apply:
     mov eax, [rbp - 72]
     cmp eax, 16
     jle .trop_w_cap
