@@ -771,8 +771,14 @@ negamax:
     and r9d, 0x3F
     add edi, r9d
     ; history[parent_side] moze zmenit null-move vnuk -> live reload (bit 14)
+%if STATIC_ORDERING = 1
+    lea rsi, [history]
+    movzx esi, word [rsi + rdi*2]
+    add edx, esi
+%else
     or edi, 0x4000
     mov [rbp - NEG_MOVBUF_OFF + rcx*8 + 6], di
+%endif
     jmp .key_tt_bonus
 .live_ep:
     xor esi, esi
@@ -790,8 +796,14 @@ negamax:
     imul r9d, r9d, 6
     add edi, r9d
     add edi, esi
+%if STATIC_ORDERING = 1
+    lea rsi, [cap_history]
+    movzx esi, word [rsi + rdi*2]
+    add edx, esi
+%else
     or edi, 0x8000
     mov [rbp - NEG_MOVBUF_OFF + rcx*8 + 6], di
+%endif
 .key_tt_bonus:
     cmp r14w, ax                 ; TT tah ma absolutnu prioritu
     jne .key_store
@@ -890,6 +902,9 @@ negamax:
 .sel_loop:
     cmp r8, r15
     jge .sel_done
+%if STATIC_ORDERING = 1
+    mov edx, [rbp - NEG_MOVBUF_OFF + r8*8]
+%else
     mov rax, [rbp - NEG_MOVBUF_OFF + r8*8]
     mov edx, eax
     test edx, edx
@@ -909,6 +924,7 @@ negamax:
     lea rdi, [history]
     movzx r9d, word [rdi + rax*2]
     add edx, r9d
+%endif
 .sel_cmp:
     cmp edx, r11d
     jle .sel_next
