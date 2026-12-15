@@ -37,10 +37,11 @@ mob_w_eg:   db 0, 0, 5, 5, 5, 3, 0
 mob_base_mg: db 0, 0, 4, 7, 7, 14, 0
 mob_base_eg: db 0, 0, 4, 7, 8, 14, 0
 
-; king tropism: vaha za figuru blizko krala (distance <= 2)
+; utok na zónu kráľa (zone2): váha za napadnuté políčko podľa typu
 ; indexy 0..6: prazdne,pesiak,jazdec,strelec,veza,dama,kral
 tropism_weights: db 0, 0, 2, 2, 3, 5, 0
 TROPISM_SCALE  equ 4    ; multiplikator penalty
+KING_ATK_MIN_PHASE equ 10 ; minimalna faza pre bonus utoku na odkryteho krala
 
 ; king safety (iba MG)
 SHIELD_PAWN    equ 12   ; pesiak v suprade pred kralom
