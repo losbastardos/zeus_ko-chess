@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = Path(os.environ.get("ENGINE_PATH", str(ROOT / "chess-static"))).resolve()
 INFO_RE = re.compile(
-    r"^info depth (\d+) score cp (-?\d+) nodes (\d+) time (\d+) pv (.*)$"
+    r"^info depth (\d+) score (?:cp|mate) (-?\d+) nodes (\d+) time (\d+) pv (.*)$"
 )
 MINIMAL_INI = """[engine]
 language=en
@@ -79,10 +79,15 @@ class TestRootMateDistance(unittest.TestCase):
         ]
         bestmoves = [line.split()[1] for line in lines if line.startswith("bestmove ")]
         self.assertEqual(bestmoves, ["g6g7"], lines)
+        # `score mate 1` zodpoveda internemu MATE_SCORE - 1 = 49999 (terminal ply 1).
         self.assertEqual(
             scores,
-            [49999],
+            [1],
             "Mate delivered by the root move is at child ply 1, not ply 0",
+        )
+        self.assertTrue(
+            any(l.startswith("info depth 1 score mate 1 ") for l in lines),
+            lines,
         )
 
     def test_root_pv_includes_child_line(self):

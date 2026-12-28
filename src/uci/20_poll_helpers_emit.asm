@@ -630,10 +630,44 @@ uci_emit_info:
     mov rax, r12
     call print_number
 
+    ; UCI score: matove skore (|S| >= MATE-1000) ako `score mate N`, inak `score cp`
+    ; N = ceil(plies/2), plies = MATE - |S|; znamienko z pohladu strany na tahu (root).
+    mov eax, dword [search_last_score]
+    cmp eax, MATE_SCORE - 1000
+    jge .score_mate
+    cmp eax, -(MATE_SCORE - 1000)
+    jle .score_mate
     lea rdi, [uci_info_score]
     call write_cstr
     movsxd rax, dword [search_last_score]
     call uci_print_signed_number
+    jmp .score_done
+
+.score_mate:
+    lea rdi, [uci_info_score_mate]
+    call write_cstr
+    mov eax, dword [search_last_score]
+    mov ecx, eax
+    test ecx, ecx
+    jns .sm_abs
+    neg ecx
+.sm_abs:
+    mov eax, MATE_SCORE
+    sub eax, ecx
+    cmp eax, 1
+    jge .sm_min_ok
+    mov eax, 1
+.sm_min_ok:
+    inc eax
+    shr eax, 1
+    cmp dword [search_last_score], 0
+    jge .sm_sign
+    neg eax
+.sm_sign:
+    movsxd rax, eax
+    call uci_print_signed_number
+
+.score_done:
 
     lea rdi, [uci_info_nodes]
     call write_cstr
