@@ -31,6 +31,12 @@ quiescence:
     mov [rbp - 16], rsi     ; alpha
     mov [rbp - 24], rdx     ; beta
     mov [rbp - 48], rsi     ; alpha_orig (pre TT bound flag)
+    ; Bit-exaktny prefetch TT slotu (rax prepisuje hned nasledujuci movzx).
+    mov rax, [position_hash]
+    and rax, [tt_mask]
+    shl rax, 4
+    add rax, [tt_base]
+    prefetcht0 [rax]
 
     ; je strana na tahu v sachu?
     movzx eax, byte [side]

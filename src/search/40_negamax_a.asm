@@ -49,6 +49,14 @@ negamax:
     mov dword [rbp - 72], 0       ; singular_move = 0 (nie sme v singular sub-searchi)
     mov dword [rbp - 76], 0       ; pocet realne prehladanych child tahov (anti all-prune fallback)
 
+    ; Bit-exaktny prefetch TT slotu: position_hash sa do tt_probe nemeni,
+    ; latencia L3 sa prekryje s kontrolou remizy, evalom a legality.
+    mov rax, [position_hash]
+    and rax, [tt_mask]
+    shl rax, 4
+    add rax, [tt_base]
+    prefetcht0 [rax]
+
     ; --- DETEKCIA REMIZY v search ---
     ; 50-tahove pravidlo: halfmove >= 100 -> remiza
     movzx eax, byte [halfmove]

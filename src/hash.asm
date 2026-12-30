@@ -1279,38 +1279,41 @@ hash_delta_pieces:
 ; Clobbers: rax, rcx, rdx, rdi
 ; ------------------------------------------------------------
 hash_delta_state:
-    ; strana na tahu (kluc len pre ciernu, ako v compute_hash)
+    ; Akumulacia vsetkych XOR klucov v registri rdx -> jeden RMW position_hash
+    ; (bit-exaktne rovnaky vysledok, bez slucky bt a bez retazca memory RMW).
+    xor edx, edx
+    lea rdi, [zobrist_keys]
     movzx eax, byte [side]
     test eax, eax
     jz .no_side
-    lea rdi, [zobrist_keys + (16*64)*8]
-    mov rdx, [rdi]
-    xor [position_hash], rdx
+    xor rdx, [rdi + (16*64)*8]
 .no_side:
     ; prava rosady (bity 0..3)
     movzx eax, byte [castle]
-    lea rdi, [zobrist_keys + (16*64 + 1)*8]
-    xor ecx, ecx
-.castle_loop:
-    cmp ecx, 4
-    jae .castle_done
-    bt eax, ecx
-    jnc .castle_next
-    mov rdx, [rdi + rcx*8]
-    xor [position_hash], rdx
-.castle_next:
-    inc ecx
-    jmp .castle_loop
-.castle_done:
+    test al, 1
+    jz .no_c0
+    xor rdx, [rdi + (16*64 + 1)*8]
+.no_c0:
+    test al, 2
+    jz .no_c1
+    xor rdx, [rdi + (16*64 + 2)*8]
+.no_c1:
+    test al, 4
+    jz .no_c2
+    xor rdx, [rdi + (16*64 + 3)*8]
+.no_c2:
+    test al, 8
+    jz .no_c3
+    xor rdx, [rdi + (16*64 + 4)*8]
+.no_c3:
     ; en passant stlpec
     movzx eax, byte [enpassant]
     cmp eax, 255
     je .ep_done
     and eax, 7
-    lea rdi, [zobrist_keys + (16*64 + 1 + 4)*8]
-    mov rdx, [rdi + rax*8]
-    xor [position_hash], rdx
+    xor rdx, [rdi + (16*64 + 1 + 4 + rax)*8]
 .ep_done:
+    xor [position_hash], rdx
     ret
 
 ; ============================================================
