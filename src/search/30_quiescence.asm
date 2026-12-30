@@ -75,11 +75,10 @@ quiescence:
     call tt_probe
     cmp edx, 1
     jne .qs_tt_probe_move
-    ; v sachu sa stand-pat nesmie pouzit (ani z TT score)
-    mov rax, [rbp - 40]
-    test rax, rax
-    jnz .qs_gen
-    jmp .qs_tt_score
+    ; pouzitelny TT zasah mimo sachu vrat priamo (TT score nesmie byt stand-pat)
+    cmp qword [rbp - 40], 0
+    jne .qs_gen
+    jmp .qs_exit
 .qs_tt_probe_move:
     cmp edx, 2
     jne .qs_no_tt_hit
@@ -100,12 +99,6 @@ quiescence:
     mov ebx, eax
     mov dword [rbp - 32], eax
     jmp .qs_after_standpat
-
-.qs_tt_score:
-    ; TT usable score
-    mov ebx, eax
-    mov dword [rbp - 32], eax
-    jmp .qs_check_standpat
 
 .qs_after_standpat:
 
