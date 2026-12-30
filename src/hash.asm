@@ -1180,13 +1180,30 @@ hash_xor_piece:
 ; XOR: out moved@from, in (promo?nova:moved)@to, out captured@cap_sq,
 ;      out rook@rfrom + in rook@rto (rosada)
 ; ------------------------------------------------------------
+; Inline bit-exakt ekvivalent volania hash_xor_piece do akumulatora rdx.
+; Vstup: esi = square, ecx = piece; pouzije len eax (rdx akumulator a rdi base
+; zostavaju neporusene). Strašie neplatne policko (unsigned > 63) preskoci.
+%macro HASH_ACC_XOR 0
+    cmp esi, 63
+    ja %%skip
+    mov eax, ecx
+    and eax, 0xF
+    shl eax, 6
+    add eax, esi
+    xor rdx, [rdi + rax*8]
+%%skip:
+%endmacro
+
 hash_delta_pieces:
+    ; Jeden RMW position_hash namiesto 2–5 volani hash_xor_piece (rovnaky XOR
+    ; vysledok — XOR je asociativny a komutativny; bez vnorenych call/ret).
+    ; Clobbers (ako povodne): rax, rcx, rdx, rdi, rsi; zachovava rbx, r12-r15.
     push rbx
     push r12
     push r13
     push r14
     push r15
-    sub rsp, 8                   ; zarovnanie (5 pushov + ret = misaligned)
+    sub rsp, 8                   ; zarovnanie ramca (rovnaky ako povodne)
     movzx r12d, ax
     and r12d, 0x3F               ; from
     mov r13d, eax
@@ -1207,12 +1224,14 @@ hash_delta_pieces:
     and ecx, COLOR_MASK
     or ebx, ecx
 .np:
+    xor edx, edx                 ; akumulator XOR klucov
+    lea rdi, [zobrist_keys]      ; base drzime po celu funkciu
     mov ecx, r15d
     mov esi, r12d
-    call hash_xor_piece          ; out moved @ from
+    HASH_ACC_XOR                 ; out moved @ from
     mov ecx, ebx
     mov esi, r13d
-    call hash_xor_piece          ; in (promo/norm) @ to
+    HASH_ACC_XOR                 ; in (promo/norm) @ to
     ; brana figurka: out @cap_sq (cap_sq = to, pri EP to-+8)
     movzx ecx, byte [captured_piece]
     test ecx, ecx
@@ -1228,7 +1247,7 @@ hash_delta_pieces:
 .ep_b:
     add esi, 8
 .cap_go:
-    call hash_xor_piece
+    HASH_ACC_XOR
 .castle:
     cmp r14d, FLAG_CASTLE
     jne .done
@@ -1260,10 +1279,11 @@ hash_delta_pieces:
     movzx ecx, byte [moved_piece]
     and ecx, COLOR_MASK
     or ecx, ROOK
-    call hash_xor_piece          ; out rook @ rfrom
-    mov esi, r12d                ; r12 prezije (callee-saved), rdi nie
-    call hash_xor_piece          ; in rook @ rto
+    HASH_ACC_XOR                 ; out rook @ rfrom
+    mov esi, r12d
+    HASH_ACC_XOR                 ; in rook @ rto
 .done:
+    xor [position_hash], rdx     ; jediny zapis hash delta do pamate
     add rsp, 8
     pop r15
     pop r14
@@ -1271,6 +1291,8 @@ hash_delta_pieces:
     pop r12
     pop rbx
     ret
+
+%unmacro HASH_ACC_XOR 0
 
 ; ------------------------------------------------------------
 ; hash_delta_state - delta stavovych klucov (strana, rosada, EP)
