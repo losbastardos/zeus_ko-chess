@@ -558,6 +558,11 @@ generate_castling:
     test rbx, rbx
     jnz .black
 
+    ; pri neplatnom castling bite v FEN nesmie vzniknut rosada z prazdneho pola
+    lea rax, [board]
+    cmp byte [rax + 4], KING|WHITE
+    jne .done
+
 .white_k:
     test byte [castle], CASTLE_WK
     jz .white_q
@@ -604,6 +609,9 @@ generate_castling:
     jmp .done
 
 .black:
+    lea rax, [board]
+    cmp byte [rax + 60], KING|BLACK
+    jne .done
     test byte [castle], CASTLE_BK
     jz .black_q
     mov r12, 60
