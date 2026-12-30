@@ -362,9 +362,10 @@ uci_apply_moves:
     ret
 
 ; ============================================================
-; uci_parse_fen - prečíta 6 FEN tokenov, zloží reťazec a zavolá parser
+; uci_parse_fen - prečíta 6 (alebo 4 pri EPD formáte) FEN tokenov a zavolá parser
 ; Vstup: rdi = index prvého tokenu za 'fen'
-; Vystup: rax = index tokenu za FEN políčkami (alebo -1 ak chyba)
+; Vystup: rax = cursor pred 'moves' (pri 4 poliach) alebo index za FEN (pri 6 poliach),
+;         alebo -1 ak chyba (pri chybe sa board nemeni)
 ; ============================================================
 uci_parse_fen:
     push rbx
@@ -373,9 +374,9 @@ uci_parse_fen:
     push r14
     push r15
 
-    mov r12, rdi              ; aktuálny index tokenu
+    mov r12, rdi              ; aktuálny index tokenu (cursor za 'fen')
     lea r14, [fen_buf]        ; cieľový buffer
-    mov r13, 6                ; počet FEN políčok
+    mov r13, 6                ; počet zostávajúcich FEN políčok
 
 .field_loop:
     mov rdi, r12
@@ -384,8 +385,12 @@ uci_parse_fen:
     je .error
     test rbx, rbx
     jz .error
-
-    mov r15, rcx              ; uloz index dalsieho tokenu
+    ; Polia 5 a 6 (r13 == 2 alebo 1) musia zacinat cislom — token 'moves' sa nikdy
+    ; neprepise za halfmove/fullmove. Chyba tu este pred zasahom do board.
+    cmp r13, 2
+    jbe .check_digit
+.back_from_check:
+    mov r15, rcx              ; uloz cursor za týmto tokenom
     mov r12, rax              ; zaciatok tokenu
     mov rcx, rbx              ; dlzka tokenu
 
@@ -405,6 +410,8 @@ uci_parse_fen:
 .copy_done:
     dec r13
     jz .all_fields
+    cmp r13, 2
+    je .after_four
     lea rax, [fen_buf + 127]
     cmp r14, rax
     jae .error
@@ -413,18 +420,95 @@ uci_parse_fen:
     mov r12, r15
     jmp .field_loop
 
+.check_digit:
+    movzx edx, byte [move_buf + rax]
+    cmp edx, '0'
+    jb .error
+    cmp edx, '9'
+    ja .error
+    jmp .back_from_check
+
+.after_four:
+    ; Po 4. poli skontrolujeme nasledujuci token: 'moves' alebo koniec riadku
+    ; znamena 4-pol FEN (EPD); inak pokracujeme 5. a 6. polom.
+    mov r12, r15
+    mov rdi, r12
+    call uci_token
+    cmp rax, -1
+    je .four_fields
+    cmp rbx, 5
+    jne .six_continue
+    cmp dword [move_buf + rax], 0x65766f6d   ; 'move'
+    jne .six_continue
+    cmp byte [move_buf + rax + 4], 's'
+    je .four_fields
+.six_continue:
+    lea rax, [fen_buf + 127]
+    cmp r14, rax
+    jae .error
+    mov byte [r14], ' '
+    inc r14
+    mov r12, r15              ; cursor za 4. polom — 5. pole sa precita v .field_loop
+    mov r13, 2
+    jmp .field_loop
+
+.four_fields:
+    ; 4-pol FEN: dopln ' 0 1' (4 znaky + NUL = 5 bajtov; r14 <= fen_buf+123).
+    lea rax, [fen_buf + 124]
+    cmp r14, rax
+    jae .error
+    mov byte [r14], ' '
+    mov byte [r14 + 1], '0'
+    mov byte [r14 + 2], ' '
+    mov byte [r14 + 3], '1'
+    add r14, 4
+    mov byte [r14], 0
+    mov r15, r12              ; vrat cursor pred 'moves' (alebo koniec riadku)
+    jmp .call_parser
+
 .all_fields:
     lea rax, [fen_buf + 127]
     cmp r14, rax
     ja .error               ; miesto pre NUL
     mov byte [r14], 0         ; null terminate
 
+.call_parser:
+    ; Transakcny snapshot pred parse_fen_string (5 pushov + 88B -> rsp 16B align).
+    sub rsp, 88
+    lea rsi, [board]
+    lea rdi, [rsp]
+    mov ecx, 64
+    rep movsb
+    mov al, byte [side]
+    mov byte [rsp + 64], al
+    mov al, byte [castle]
+    mov byte [rsp + 65], al
+    mov al, byte [enpassant]
+    mov byte [rsp + 66], al
+
     lea rdi, [fen_buf]
     call parse_fen_string
     test rax, rax
-    jnz .error
+    jz .ok_parse
 
-    mov rax, r15              ; vráti index za posledným FEN tokenom
+    ; Chyba v parseri: obnov board/side/castle/enpassant (hash a bb boli nedotknute,
+    ; lebo pos_sync/compute_hash sa robia az na konci parse_fen_string).
+    lea rsi, [rsp]
+    lea rdi, [board]
+    mov ecx, 64
+    rep movsb
+    mov al, byte [rsp + 64]
+    mov byte [side], al
+    mov al, byte [rsp + 65]
+    mov byte [castle], al
+    mov al, byte [rsp + 66]
+    mov byte [enpassant], al
+    add rsp, 88
+    jmp .error
+
+.ok_parse:
+    add rsp, 88
+    mov rax, r15              ; vráti cursor za FEN poliami (pred 'moves' alebo za 6. polom)
     jmp .done
 
 .error:
