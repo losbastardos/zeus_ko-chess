@@ -2247,6 +2247,8 @@ sf_b2:         resq 1
 sf_w2:         resq 1
 sf_b3:         resq 1
 sf_w3:         resq 1
+align 64
+sf_eval_cache: resb 262144
 
 global sf_nnue_load, sf_nnue_eval, sf_nnue_ready
 section .text
@@ -2361,6 +2363,10 @@ sf_nnue_load:
 
     mov [sf_nnue_base], r14
     mov [sf_nnue_size], r13
+    lea rdi, [sf_eval_cache]
+    xor eax, eax
+    mov ecx, 32768
+    rep stosq
     mov byte [sf_nnue_ready], 1
     xor eax, eax
     jmp .exit
@@ -2395,6 +2401,25 @@ sf_nnue_eval:
     push r14
     push r15
     sub rsp, SF_FRAME
+    ; pozicna memoizacia vysledku (kluc = position_hash + side byte) -> bit-exakt
+    mov r11, [position_hash]
+    mov rax, r11
+    mov rcx, r11
+    shr rcx, 32
+    xor rax, rcx
+    and eax, 0x3fff
+    shl rax, 4
+    lea r10, [sf_eval_cache]
+    add r10, rax
+    cmp qword [r10], r11
+    jne .sf_cache_miss
+    movzx ecx, byte [side]
+    cmp byte [r10 + 12], cl
+    jne .sf_cache_miss
+    mov eax, dword [r10 + 8]
+    jmp .sf_cache_hit
+.sf_cache_miss:
+    mov [rsp + 1648], r10
 
     ; najdi kralov: wk, bk (bajty 6 a 14 v board[64])
     lea r12, [board]
@@ -2644,6 +2669,13 @@ sf_nnue_eval:
     cdq
     mov ecx, 208
     idiv ecx
+    mov rdx, [rsp + 1648]
+    mov rcx, [position_hash]
+    mov [rdx], rcx
+    mov [rdx + 8], eax
+    mov cl, byte [side]
+    mov byte [rdx + 12], cl
+.sf_cache_hit:
 
     add rsp, SF_FRAME
     pop r15
