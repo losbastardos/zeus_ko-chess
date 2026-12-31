@@ -396,72 +396,75 @@ eval_knight_outpost:
     and r8d, 7              ; f
     lea rsi, [board]
     ; --- brany vlastnym pesiacom ---
-    ; biely: pesiac na sq-7 (f>=1), sq-9 (f<=6)
-    ; cierny: pesiac na sq+7 (f<=6), sq+9 (f>=1)
+    ; sq-7 ide na stlpec f+1 (platne pre f<=6, preskoc pri f==7);
+    ; sq-9 ide na stlpec f-1 (platne pre f>=1, preskoc pri f==0).
     test r13d, r13d
     jnz .def_b
-    test r8d, r8d
-    jz .def_w9
+    cmp r8d, 7
+    je .def_w9
     lea ecx, [r12 - 7]
     movzx edx, byte [rsi + rcx]
     cmp edx, PAWN | WHITE
     je .defended
 .def_w9:
-    cmp r8d, 7
-    je .no
+    test r8d, r8d
+    jz .no
     lea ecx, [r12 - 9]
     movzx edx, byte [rsi + rcx]
     cmp edx, PAWN | WHITE
     jne .no
     jmp .defended
 .def_b:
-    cmp r8d, 7
-    je .def_b9
+    ; sq+7 ide na stlpec f-1 (preskoc pri f==0); sq+9 na f+1 (preskoc pri f==7)
+    test r8d, r8d
+    jz .def_b9
     lea ecx, [r12 + 7]
     movzx edx, byte [rsi + rcx]
     cmp edx, PAWN | BLACK
     je .defended
 .def_b9:
-    test r8d, r8d
-    jz .no
+    cmp r8d, 7
+    je .no
     lea ecx, [r12 + 9]
     movzx edx, byte [rsi + rcx]
     cmp edx, PAWN | BLACK
     jne .no
+    jmp .defended
 .defended:
     ; --- nie je napadnutelny nepriatelskymi pesiacmi ---
-    ; biely: cierni pesiaci na sq+7 (f<=6), sq+9 (f>=1)
-    ; cierny: bieli pesiaci na sq-7 (f>=1), sq-9 (f<=6)
+    ; biely: cierni pesiaci na sq+7 (stlpec f-1, preskoc pri f==0), sq+9 (f+1, preskoc pri f==7)
+    ; cierny: bieli pesiaci na sq-7 (stlpec f+1, preskoc pri f==7), sq-9 (f-1, preskoc pri f==0)
     test r13d, r13d
     jnz .atk_b
-    cmp r8d, 7
-    je .atk_w9
+    test r8d, r8d
+    jz .atk_w9
     lea ecx, [r12 + 7]
     movzx edx, byte [rsi + rcx]
     cmp edx, PAWN | BLACK
     je .no
 .atk_w9:
-    test r8d, r8d
-    jz .yes
+    cmp r8d, 7
+    je .yes
     lea ecx, [r12 + 9]
     movzx edx, byte [rsi + rcx]
     cmp edx, PAWN | BLACK
     je .no
     jmp .yes
 .atk_b:
-    test r8d, r8d
-    jz .atk_b9
+    cmp r8d, 7
+    je .atk_b9
     lea ecx, [r12 - 7]
     movzx edx, byte [rsi + rcx]
     cmp edx, PAWN | WHITE
     je .no
 .atk_b9:
-    cmp r8d, 7
-    je .yes
+    test r8d, r8d
+    jz .yes
     lea ecx, [r12 - 9]
     movzx edx, byte [rsi + rcx]
     cmp edx, PAWN | WHITE
     je .no
+    jmp .yes
 .yes:
     mov eax, 1
     ret
