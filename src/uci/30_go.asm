@@ -419,7 +419,16 @@ uci_go:
     inc dword [asp_retry]
     cmp dword [asp_retry], 4
     jl .asp_ready
-    ; po 4 retry berieme posledny vysledok (fail-soft)
+    ; Po 4 neuspesnych retry neberieme bound za exact skore (inak vznikaju
+    ; fiktivne cp skore a useknuta PV pri matovych/kolmicovych vetvach).
+    ; Jedno dohladanie v plnom okne (-INF..INF) a jeho vysledok je platny.
+    mov dword [asp_use], 0
+    mov rdi, r15
+    call search_best_move
+    cmp byte [uci_stop_flag], 0
+    jne .id_done
+    test rax, rax
+    jz .id_done
 .asp_ok:
     ; stability: po sebe iduce iteracie s rovnakym best move
     cmp eax, r13d
