@@ -970,9 +970,9 @@ uci_setoption:
     jge .evalmode_min_ok
     xor eax, eax
 .evalmode_min_ok:
-    cmp eax, 2
+    cmp eax, 3
     jle .evalmode_store
-    mov eax, 2
+    mov eax, 3
 .evalmode_store:
     mov [eval_mode], al
     cmp al, 0
@@ -981,9 +981,14 @@ uci_setoption:
     ; override, inak nnue_file z chess.ini (fallback default_nnue_file).
     call .evalmode_get_path
     mov rdi, rax
+    cmp byte [eval_mode], 3
+    je .evalmode_load_sf
     cmp byte [eval_mode], 2
     je .evalmode_load_v2
     call nnue_load
+    jmp .evalmode_load_done
+.evalmode_load_sf:
+    call sf_nnue_load
     jmp .evalmode_load_done
 .evalmode_load_v2:
     call nnue3_load              ; v3 HalfKP (mmap); fail ak nie je ver=3

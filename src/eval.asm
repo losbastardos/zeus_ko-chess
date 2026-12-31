@@ -167,6 +167,7 @@ extern board
 extern side, eval_mode, fullmove
 extern nnue2_eval, nnue2_ready
 extern nnue3_eval, nnue3_ready
+extern sf_nnue_eval, sf_nnue_ready
 extern prof_evals
 extern moved_piece, captured_piece, promo_pieces
 extern bb_pieces, bb_side, bb_occ
@@ -551,6 +552,15 @@ evaluate:
     push r15
     push rsi
     push rdi
+
+    ; Stockfish 12 HalfKP model (eval_mode=3)
+    cmp byte [eval_mode], 3
+    jne .eval_not_sf
+    cmp byte [sf_nnue_ready], 1
+    jne .classic_eval
+    call sf_nnue_eval
+    jmp .neg_done_early
+.eval_not_sf:
 
     ; NNUE: priama evaluacia neuronkou (v3 HalfKP ak je mmapnuta, inak v2)
     cmp byte [eval_mode], 2

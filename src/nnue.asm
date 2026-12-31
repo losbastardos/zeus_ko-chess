@@ -2221,3 +2221,445 @@ nnue2_move_delta_core:
     pop r12
     pop rbx
     ret
+
+; ============================================================
+; Stockfish 12 HalfKP (41024 -> 256x2 -> 32 -> 32 -> 1) — EvalMode=3
+; Loader nativneho .nnue formatu SF12 (ver 0x7AF32F16) cez mmap.
+; Vystup sf_nnue_eval: skore z pohladu bieleho v centipawnoch (kontrakt evaluate).
+; ============================================================
+section .rodata
+align 16
+sf_pw_ones: times 16 dw 1
+sf_kpp_tab: dw 0, 1, 129, 257, 385, 513, 0, 0, 0, 65, 193, 321, 449, 577, 0, 0
+            dw 0, 65, 193, 321, 449, 577, 0, 0, 0, 1, 129, 257, 385, 513, 0, 0
+
+section .bss
+align 8
+sf_nnue_ready: resb 1
+align 8
+sf_nnue_base:  resq 1
+sf_nnue_size:  resq 1
+sf_ft_b:       resq 1
+sf_ft_w:       resq 1
+sf_b1:         resq 1
+sf_w1:         resq 1
+sf_b2:         resq 1
+sf_w2:         resq 1
+sf_b3:         resq 1
+sf_w3:         resq 1
+
+global sf_nnue_load, sf_nnue_eval, sf_nnue_ready
+section .text
+
+%define SF_ACC   0
+%define SF_X     1024
+%define SF_R1    1536
+%define SF_R2    1568
+%define SF_KBASE 1600
+%define SF_TABP  1608
+%define SF_MASK  1616
+%define SF_WKP   1624
+%define SF_BKP   1632
+%define SF_FRAME 1664
+
+sf_nnue_load:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rbx, rdi                  ; cesta
+    xor r12d, r12d                ; fd
+    xor r13d, r13d                ; size
+    xor r14d, r14d                ; map base
+
+    cmp byte [sf_nnue_ready], 1
+    jne .open
+    mov rax, SYS_MUNMAP
+    mov rdi, [sf_nnue_base]
+    mov rsi, [sf_nnue_size]
+    syscall
+    mov byte [sf_nnue_ready], 0
+.open:
+    mov rax, SYS_OPEN
+    mov rdi, rbx
+    xor esi, esi
+    xor edx, edx
+    syscall
+    test rax, rax
+    js .fail
+    mov r12, rax                  ; fd
+
+    mov rax, SYS_LSEEK
+    mov rdi, r12
+    xor esi, esi
+    mov edx, 2
+    syscall
+    cmp rax, 21000000
+    jb .fail_close
+    cmp rax, 22000000
+    ja .fail_close
+    mov r13, rax                  ; velkost suboru
+
+    mov rax, SYS_MMAP
+    xor edi, edi
+    mov rsi, r13
+    mov edx, PROT_READ
+    mov r10d, MAP_PRIVATE
+    mov r8, r12
+    xor r9d, r9d
+    syscall
+    test rax, rax
+    js .fail_close
+    mov r14, rax                  ; mmap base
+
+    ; subor zatvorit hned, mapovanie zije dalej
+    mov rax, SYS_CLOSE
+    mov rdi, r12
+    syscall
+    xor r12d, r12d
+
+    cmp dword [r14], 0x7AF32F16
+    jne .fail_unmap
+    mov ecx, dword [r14 + 8]      ; dlzka arch stringu
+    test ecx, ecx
+    jz .fail_unmap
+    cmp ecx, 512
+    ja .fail_unmap
+
+    lea rdx, [r14 + 12]
+    add rdx, rcx                  ; ukazuje na FT hash (4B) pred biasami
+    cmp dword [rdx], 0x5d69d7b8
+    jne .fail_unmap
+
+    lea rax, [rdx + 4]
+    mov [sf_ft_b], rax
+    lea rax, [rax + 512]
+    mov [sf_ft_w], rax
+
+    ; FT konci po 41024*256 i16 = 21004288 B; za tym net hash (4B)
+    lea rax, [rdx + 4 + 512 + 21004288]
+    cmp dword [rax], 0x63337156
+    jne .fail_unmap
+    lea rdx, [rax + 4]            ; za net hash -> b1
+    mov [sf_b1], rdx
+    lea rsi, [rdx + 128]
+    mov [sf_w1], rsi
+    lea rdi, [rsi + 16384]
+    mov [sf_b2], rdi
+    lea rsi, [rdi + 128]
+    mov [sf_w2], rsi
+    lea rdi, [rsi + 1024]
+    mov [sf_b3], rdi
+    lea rsi, [rdi + 4]
+    mov [sf_w3], rsi
+
+    lea rax, [rsi + 32]
+    sub rax, r14
+    cmp rax, r13
+    jne .fail_unmap               ; presna zhoda konca s velkostou suboru
+
+    mov [sf_nnue_base], r14
+    mov [sf_nnue_size], r13
+    mov byte [sf_nnue_ready], 1
+    xor eax, eax
+    jmp .exit
+
+.fail_unmap:
+    mov rax, SYS_MUNMAP
+    mov rdi, r14
+    mov rsi, r13
+    syscall
+    mov byte [sf_nnue_ready], 0
+    jmp .fail
+.fail_close:
+    mov rax, SYS_CLOSE
+    mov rdi, r12
+    syscall
+.fail:
+    mov byte [sf_nnue_ready], 0
+    mov eax, 1
+.exit:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; sf_nnue_eval — leaf funkcia, bez volani, vracia eax = white-pov CP
+sf_nnue_eval:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, SF_FRAME
+
+    ; najdi kralov: wk, bk (bajty 6 a 14 v board[64])
+    lea r12, [board]
+    mov qword [rsp + SF_WKP], 0
+    mov qword [rsp + SF_BKP], 0
+    xor ecx, ecx
+.sf_find_k:
+    movzx eax, byte [r12 + rcx]
+    cmp eax, 6
+    je .sf_is_wk
+    cmp eax, 14
+    jne .sf_k_next
+    mov [rsp + SF_BKP], rcx
+    jmp .sf_k_next
+.sf_is_wk:
+    mov [rsp + SF_WKP], rcx
+.sf_k_next:
+    inc ecx
+    cmp ecx, 64
+    jb .sf_find_k
+
+    xor ebx, ebx                  ; blok p = 0,1 (0=STM, 1=enemy)
+.sf_p_loop:
+    ; persp color idx = (stm_idx + p) & 1
+    movzx eax, byte [side]
+    add eax, ebx
+    and eax, 1                    ; eax = persp (0=W, 1=B)
+
+    ; maska orientacie (0 alebo 63), kpp tab ptr + persp, king base
+    mov ecx, 0
+    test eax, eax
+    jz .sf_m0
+    mov ecx, 63
+.sf_m0:
+    mov [rsp + SF_MASK], rcx
+    lea rdx, [sf_kpp_tab]
+    shl eax, 5
+    add rdx, rax
+    mov [rsp + SF_TABP], rdx
+
+    test eax, eax
+    jnz .sf_bkksq
+    mov rcx, [rsp + SF_WKP]
+    jmp .sf_ksq_done
+.sf_bkksq:
+    mov rcx, [rsp + SF_BKP]
+.sf_ksq_done:
+    xor rcx, [rsp + SF_MASK]      ; orientacia kralovskeho policka
+    imul ecx, ecx, 641
+    mov [rsp + SF_KBASE], rcx     ; ecx zapis vynuluje hornu cast
+
+    ; init ACC z FT biasov (256 i16)
+    mov rsi, [sf_ft_b]
+    xor ecx, ecx
+.sf_bias_cp:
+    movdqu xmm0, [rsi + rcx]
+    movdqu xmm1, [rsi + rcx + 16]
+    movdqu [rsp + SF_ACC + rcx], xmm0
+    movdqu [rsp + SF_ACC + rcx + 16], xmm1
+    add ecx, 32
+    cmp ecx, 512
+    jb .sf_bias_cp
+
+    ; scan figurok (okrem kralov)
+    xor r8d, r8d
+.sf_feat_loop:
+    cmp r8d, 64
+    jge .sf_pack
+    movzx eax, byte [r12 + r8]
+    test eax, eax
+    jz .sf_feat_next
+    mov edx, eax
+    and edx, 7
+    cmp edx, 6
+    je .sf_feat_next
+    mov ecx, eax
+    and ecx, 8
+    or ecx, edx                   ; row index do kpp tab (0..15)
+    mov rsi, [rsp + SF_TABP]
+    movzx edx, word [rsi + rcx*2] ; off
+
+    mov rsi, r8
+    xor rsi, [rsp + SF_MASK]      ; orientovany stvorec
+    add rsi, rdx
+    add rsi, [rsp + SF_KBASE]
+    shl rsi, 9                    ; *512 B na riadok vah
+    add rsi, [sf_ft_w]
+
+    xor ecx, ecx
+.sf_acc_row:
+    movdqu xmm0, [rsi + rcx]
+    movdqu xmm1, [rsp + SF_ACC + rcx]
+    paddw xmm0, xmm1
+    movdqu [rsp + SF_ACC + rcx], xmm0
+    add ecx, 16
+    cmp ecx, 512
+    jb .sf_acc_row
+
+.sf_feat_next:
+    inc r8
+    jmp .sf_feat_loop
+
+.sf_pack:
+    ; pack ACC [0..127] do X bloku (blok ebx)
+    lea r9, [rsp + SF_X]
+    mov rax, rbx
+    shl rax, 8
+    add r9, rax                   ; dst = X + p*256
+    pxor xmm5, xmm5
+    xor ecx, ecx
+.sf_pack_loop:
+    lea rdx, [rsp + SF_ACC + rcx*2]
+    movdqu xmm0, [rdx]
+    movdqu xmm1, [rdx + 16]
+    packsswb xmm0, xmm1
+    pmaxsb xmm0, xmm5
+    movdqu [r9 + rcx], xmm0
+    add ecx, 16
+    cmp ecx, 256
+    jb .sf_pack_loop
+
+    inc ebx
+    cmp ebx, 2
+    jb .sf_p_loop
+
+    ; FC1: 32 vystupov, 512 vstupov (u8 x i8 cez pmaddubsw — bez saturacie)
+    movdqa xmm7, [rel sf_pw_ones]
+    lea rsi, [rsp + SF_X]
+    mov rdi, [sf_w1]
+    lea r14, [rsp + SF_R1]
+    xor ebx, ebx
+.sf_fc1_row:
+    pxor xmm2, xmm2
+    xor ecx, ecx
+.sf_fc1_in:
+    movdqu xmm0, [rsi + rcx]
+    movdqu xmm1, [rdi + rcx]
+    pmaddubsw xmm0, xmm1
+    pmaddwd xmm0, xmm7
+    paddd xmm2, xmm0
+    add ecx, 16
+    cmp ecx, 512
+    jb .sf_fc1_in
+    movdqa xmm0, xmm2
+    psrldq xmm0, 8
+    paddd xmm2, xmm0
+    movdqa xmm0, xmm2
+    psrldq xmm0, 4
+    paddd xmm2, xmm0
+    movd eax, xmm2
+    mov rdx, [sf_b1]
+    add eax, dword [rdx + rbx*4]
+    sar eax, 6
+    cmp eax, 0
+    jge .sf_f1_c0
+    xor eax, eax
+.sf_f1_c0:
+    cmp eax, 127
+    jle .sf_f1_c1
+    mov eax, 127
+.sf_f1_c1:
+    mov byte [r14 + rbx], al
+    add rdi, 512
+    inc ebx
+    cmp ebx, 32
+    jb .sf_fc1_row
+
+    ; FC2: 32 -> 32
+    mov rsi, r14
+    mov rdi, [sf_w2]
+    lea r15, [rsp + SF_R2]
+    xor ebx, ebx
+.sf_fc2_row:
+    pxor xmm2, xmm2
+    xor ecx, ecx
+.sf_fc2_in:
+    movdqu xmm0, [rsi + rcx]
+    movdqu xmm1, [rdi + rcx]
+    pmaddubsw xmm0, xmm1
+    pmaddwd xmm0, xmm7
+    paddd xmm2, xmm0
+    add ecx, 16
+    cmp ecx, 32
+    jb .sf_fc2_in
+    movdqa xmm0, xmm2
+    psrldq xmm0, 8
+    paddd xmm2, xmm0
+    movdqa xmm0, xmm2
+    psrldq xmm0, 4
+    paddd xmm2, xmm0
+    movd eax, xmm2
+    mov rdx, [sf_b2]
+    add eax, dword [rdx + rbx*4]
+    sar eax, 6
+    cmp eax, 0
+    jge .sf_f2_c0
+    xor eax, eax
+.sf_f2_c0:
+    cmp eax, 127
+    jle .sf_f2_c1
+    mov eax, 127
+.sf_f2_c1:
+    mov byte [r15 + rbx], al
+    add rdi, 32
+    inc ebx
+    cmp ebx, 32
+    jb .sf_fc2_row
+
+    ; FC3: 32 -> 1
+    mov rsi, r15
+    mov rdi, [sf_w3]
+    pxor xmm2, xmm2
+    xor ecx, ecx
+.sf_fc3_in:
+    movdqu xmm0, [rsi + rcx]
+    movdqu xmm1, [rdi + rcx]
+    pmaddubsw xmm0, xmm1
+    pmaddwd xmm0, xmm7
+    paddd xmm2, xmm0
+    add ecx, 16
+    cmp ecx, 32
+    jb .sf_fc3_in
+    movdqa xmm0, xmm2
+    psrldq xmm0, 8
+    paddd xmm2, xmm0
+    movdqa xmm0, xmm2
+    psrldq xmm0, 4
+    paddd xmm2, xmm0
+    movd eax, xmm2
+    mov rdx, [sf_b3]
+    add eax, dword [rdx]
+
+    ; v = trunc(y3 / 16)
+    mov ecx, eax
+    sar ecx, 31
+    and ecx, 15
+    add eax, ecx
+    sar eax, 4
+
+    ; v je STM pov -> prepocti na biely pohlad
+    cmp byte [side], 0
+    je .sf_white_pov
+    neg eax
+.sf_white_pov:
+    ; cp = trunc(v * 100 / 208)
+    imul eax, eax, 100
+    cdq
+    mov ecx, 208
+    idiv ecx
+
+    add rsp, SF_FRAME
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+%undef SF_ACC
+%undef SF_X
+%undef SF_R1
+%undef SF_R2
+%undef SF_KBASE
+%undef SF_TABP
+%undef SF_MASK
+%undef SF_WKP
+%undef SF_BKP
+%undef SF_FRAME
