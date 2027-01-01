@@ -45,16 +45,38 @@ benchmarks and engine-vs-engine testing.
 
 Moves are entered in long algebraic notation (`e2e4`, `g1f3`). Useful
 commands: `new`, `go`, `flip`, `list`, `perft N`, `bench`, `suite <file>`,
-`analyze <FEN|bm>`, `gfx` / `text`, `exit`.
+`analyze <FEN|bm>`, `gfx` / `text`, `exit`. Non-standard UCI helpers:
+`eval` (pure static evaluation of the current position, printed from both
+White's and the side-to-move perspective — no search), `evalstate` /
+`evaldiff` (NNUE accumulator diagnostics), `tbtest` / `ecotest` /
+`bbtest` (tablebase / opening-code / bitboard diagnostics).
 
 Configuration via `chess.ini` (language, search depth, book, eval mode,
 NNUE file, Syzygy path, graphics).
 
 ## UCI options
 
-`Hash`, `Threads` (Lazy SMP 1-8), `OwnBook`, `Ponder`, `MoveOverhead`,
-`EvalMode` (0=classic, 1=linear NNUE, 2=HalfKP NNUE), `NnueFile` (path to
+`Hash`, `Threads` (Lazy SMP 1-8, persistent worker pool), `OwnBook`, `Ponder`, `MoveOverhead`,
+`EvalMode` (0=classic default, 1=linear NNUE, 2=HalfKP NNUE, 3=Stockfish 12 HalfKP net), `NnueFile` (path to
 the NNUE net), `SyzygyPath`, `SyzygyProbeDepth`.
+
+### Using `EvalMode=3` with a Stockfish 12 net
+
+`EvalMode=3` runs Stockfish 12's HalfKP network natively (bit-exact forward
+pass), but the network file is **not bundled** in this repository or its
+releases: it comes from GPL-3.0 Stockfish, whereas Zeus code is MIT-licensed.
+Download `nn-82215d0fd0df.nnue` yourself from the official Stockfish release
+(or Stockfish 12 source) and point Zeus to it. When using UCI, set `NnueFile`
+**before** `EvalMode`:
+
+```
+setoption name NnueFile value /absolute/path/nn-82215d0fd0df.nnue
+setoption name EvalMode value 3
+```
+
+Or in `chess.ini`: `eval_mode=3` and `nnue_file=/absolute/path/nn-82215d0fd0df.nnue`.
+Default `EvalMode` stays `0` (classic). `Threads=2` gives an additional measured
+SPRT gain over `Threads=1` with EvalMode=3.
 
 Example match with cutechess-cli:
 
