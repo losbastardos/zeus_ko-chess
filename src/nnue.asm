@@ -2248,12 +2248,20 @@ sf_w2:         resq 1
 sf_b3:         resq 1
 sf_w3:         resq 1
 align 64
-sf_eval_cache: resb 262144
+sf_eval_cache: resb 4194304
+sf_wk_arr: resb 64
+sf_bk_arr: resb 64
+sf_w1_al_buf: resb 16400
+sf_w2_al_buf: resb 1040
+align 8
+sf_w1_al_ptr: resq 1
+sf_w2_al_ptr: resq 1
 align 64
 sf_acc_stack: resb 64*1024
 sf_pstate:    resb 64
 align 8
 sf_pepoch:    resq 64
+align 8
 
 global sf_nnue_load, sf_nnue_eval, sf_nnue_ready, sf_pstate
 section .text
@@ -2370,8 +2378,24 @@ sf_nnue_load:
     mov [sf_nnue_size], r13
     lea rdi, [sf_eval_cache]
     xor eax, eax
-    mov ecx, 32768
+    mov ecx, 524288
     rep stosq
+    ; zarovnane kopie W1/W2 pre mem-operandove pmaddubsw (16B align)
+    lea rax, [sf_w1_al_buf + 15]
+    and rax, -16
+    mov [sf_w1_al_ptr], rax
+    mov rsi, [sf_w1]
+    mov rdi, rax
+    mov ecx, 16384
+    cld
+    rep movsb
+    lea rax, [sf_w2_al_buf + 15]
+    and rax, -16
+    mov [sf_w2_al_ptr], rax
+    mov rsi, [sf_w2]
+    mov rdi, rax
+    mov ecx, 1024
+    rep movsb
     mov byte [sf_nnue_ready], 1
     xor eax, eax
     jmp .exit
@@ -2410,29 +2434,26 @@ sf_nnue_load:
 %define SF_S_KB    56
 %define SF_H_SIZE  72
 
-; sf_ft_ptr: edi=sq, esi=pc(non-king), edx=persp(0/1), r8d=kbase(orient_ksq*641)
-; vystup rax = ukazatel na FT riadok (256 x i16); zachovava rdi, rsi, r8, r11+
-sf_ft_ptr:
-    mov ecx, edx
-    imul ecx, ecx, 63
-    mov r9d, edi
-    xor r9d, ecx
-    add r9d, r8d
-    mov r10d, esi
-    and r10d, 8
+%macro SF_INLINE_FTPTR 1
     mov ecx, esi
-    and ecx, 7
-    or r10d, ecx
-    lea rcx, [sf_kpp_tab]
-    imul rdx, rdx, 32
-    add rcx, rdx
-    movzx r10d, word [rcx + r10*2]
-    add r9d, r10d
-    shl r9, 9
-    mov rax, [sf_ft_w]
-    add rax, r9
-    ret
+    and ecx, 15
+    lea rdx, [sf_kpp_tab]
+    mov eax, ebx
+    shl eax, 5
+    add rdx, rax
+    movzx ecx, word [rdx + rcx*2]
+    mov eax, edi
+    xor eax, r12d
+    add eax, r8d
+    add eax, ecx
+    shl rax, 9
+    mov rcx, [sf_ft_w]
+    add rax, rcx
+    mov %1, rax
+%endmacro
 
+; , esi=pc(non-king), edx=persp(0/1), r8d=kbase(orient_ksq*641)
+; vystup rax = ukazatel na FT riadok (256 x i16); zachovava rdi, rsi, r8, r11+
 ; sf_add_row: rdi(i16[256]) += rsi(i16[256]); clobruje rcx, xmm0, xmm1
 sf_add_row:
     xor ecx, ecx
@@ -2478,24 +2499,6 @@ sf_ensure:
     je .se_return_slot
 
 .se_find_anc:
-    ; kráľovské políčka aktuálneho boardu (v non-king retazi nemenné)
-    lea rdx, [board]
-    xor ecx, ecx
-.se_kscan:
-    movzx eax, byte [rdx + rcx]
-    cmp eax, 6
-    jne .se_k_b
-    mov [rsp + SF_S_WK], ecx
-    jmp .se_k_next
-.se_k_b:
-    cmp eax, 14
-    jne .se_k_next
-    mov [rsp + SF_S_BK], ecx
-.se_k_next:
-    inc ecx
-    cmp ecx, 64
-    jb .se_kscan
-
     mov r14, rbx
 .se_anc_loop:
     dec r14
@@ -2507,6 +2510,14 @@ sf_ensure:
     lea rcx, [sf_pepoch]
     cmp [rcx + r14*8], rax
     jne .se_anc_loop
+
+    ; kralia pre non-king retaz su rovnaki ako u predka q (r14)
+    lea rax, [sf_wk_arr]
+    movzx ecx, byte [rax + r14]
+    mov [rsp + SF_S_WK], ecx
+    lea rax, [sf_bk_arr]
+    movzx ecx, byte [rax + r14]
+    mov [rsp + SF_S_BK], ecx
 
     ; walk k = q+1 .. p: r14 drzi k-1 (index predka aj undo zaznamu)
 .se_walk:
@@ -2528,9 +2539,21 @@ sf_ensure:
     mov edx, eax
     and edx, 7
     cmp edx, 6
-    je .se_refresh
+    je .se_king_step
     cmp byte [rbp + 2], FLAG_CASTLE
     je .se_refresh
+    jmp .se_king_checked
+.se_king_step:
+    cmp byte [rbp + 2], FLAG_CASTLE
+    je .se_refresh
+    cmp byte [rbp + 4], 0         ; branie pri kráľovi mení aj cudziu perspektivu
+    jne .se_refresh
+    mov rax, r14                  ; je tento krok posledny (k == p)?
+    inc rax
+    cmp rax, [rsp + SF_S_P]
+    jne .se_refresh
+    jmp .se_king_last_rf          ; 1-riadkovy refresh + kopia druhej perspektivy
+.se_king_checked:
 
     ; added piece
     movzx ecx, byte [rbp + 2]
@@ -2584,31 +2607,26 @@ sf_ensure:
     lea rdx, [r13 + rax]
     mov [rsp + SF_S_DST], rdx     ; dst riadok
 
+    mov r12d, ebx
+    imul r12d, r12d, 63           ; mask = persp*63
+
     movzx edi, byte [rbp + 1]     ; to
     mov esi, [rsp + SF_S_ADD]
-    mov edx, ebx
-    call sf_ft_ptr
-    mov [rsp + SF_S_WADD], rax
+    SF_INLINE_FTPTR [rsp + SF_S_WADD]
 
     movzx edi, byte [rbp + 0]     ; from
-    movzx esi, byte [rbp + 3]     ; moved
-    mov edx, ebx
-    mov r8d, [rsp + SF_S_KB]
-    call sf_ft_ptr
-    mov [rsp + SF_S_WSUB], rax
+    movzx esi, byte [rbp + 3]
+    SF_INLINE_FTPTR [rsp + SF_S_WSUB]
 
     movzx esi, byte [rbp + 4]     ; captured
     test esi, esi
     jz .se_no_cap
     mov edi, [rsp + SF_S_CAPS]
-    mov edx, ebx
-    mov r8d, [rsp + SF_S_KB]
-    call sf_ft_ptr
+    SF_INLINE_FTPTR [rsp + SF_S_WCAP]
     jmp .se_cap_ok
 .se_no_cap:
-    xor eax, eax
+    mov qword [rsp + SF_S_WCAP], 0
 .se_cap_ok:
-    mov [rsp + SF_S_WCAP], rax
 
     ; riadok update: dst = src + add - sub [- cap] (src = dst - 1024)
     mov rdx, [rsp + SF_S_DST]
@@ -2647,70 +2665,212 @@ sf_ensure:
     inc r14
     jmp .se_walk
 
-.se_refresh:
-    ; full refresh slotu p z boardu pre obe perspektivy
-    mov rax, [rsp + SF_S_P]
-    shl rax, 10
-    lea r13, [sf_acc_stack]
-    add r13, rax
-    xor ebx, ebx
-.se_rf_persp:
-    cmp ebx, 2
-    jae .se_mark_p
-    cmp ebx, 0
-    jne .se_rf_kb_b
-    mov eax, [rsp + SF_S_WK]
-    jmp .se_rf_kb_have
-.se_rf_kb_b:
-    mov eax, [rsp + SF_S_BK]
-    xor eax, 63
-.se_rf_kb_have:
-    imul eax, eax, 641
-    mov [rsp + SF_S_KB], rax
-
-    mov eax, ebx
-    shl eax, 9
-    lea rdi, [r13 + rax]
-    mov [rsp + SF_S_DST], rdi     ; dst riadok
-
-    ; init z FT biasov (32 x 16B)
+.se_king_last_rf:
+    ; r13 = dst slot base (slot k=p); skopiruj oba riadky z predka (r13-1024)
+    lea rsi, [r13 - 1024]
+    mov rdi, r13
+    mov ecx, 128
+    cld
+    rep movsq
+    ; urci perspektivu hybajuceho sa krala a aktualizuj jeho ksq v lokalnych poliach
+    movzx eax, byte [rbp + 3]
+    and eax, COLOR_MASK
+    shr eax, 3                    ; col 0=W, 1=B
+    cmp eax, 0
+    jne .se_k3_blk
+    movzx edx, byte [rbp + 1]     ; nove pole krala = to
+    mov [rsp + SF_S_WK], edx
+    xor r12d, r12d                ; dst riadok offset 0, mask 0
+    mov r14d, [rsp + SF_S_WK]
+    xor r15d, r15d                ; tab offset bajty 0
+    jmp .se_k3_go
+.se_k3_blk:
+    movzx edx, byte [rbp + 1]
+    mov [rsp + SF_S_BK], edx
+    mov r12d, 512
+    mov r14d, edx
+    mov r15d, 32
+.se_k3_go:
+    ; r14d = ksq_or pre danu perspektivu: pre B treba sq^63 orientovane pole
+    test r15d, r15d
+    jz .se_k3_ksq_ok
+    xor r14d, 63
+.se_k3_ksq_ok:
+    imul r14d, r14d, 641          ; r14d = kbase pre tuto perspektivu
+    ; r13 + r12 = dst riadok: init bias
+    lea rdi, [r13 + r12]
     mov rsi, [sf_ft_b]
     xor ecx, ecx
-.se_rf_bias:
+.se_k3_bias:
     movdqu xmm0, [rsi + rcx]
     movdqu xmm1, [rsi + rcx + 16]
     movdqu [rdi + rcx], xmm0
     movdqu [rdi + rcx + 16], xmm1
     add ecx, 32
     cmp ecx, 512
-    jb .se_rf_bias
-
-    xor r14d, r14d                ; sq = 0..63
-.se_rf_sq_loop:
+    jb .se_k3_bias
+    ; slucka po figurkach len pre tento jeden perspektivny riadok
+    xor ecx, ecx                  ; sq v ecx? potrebujeme reg mimo rcx kvoli loopu -> pouzij ebx
+    xor ebx, ebx                  ; sq = 0..63
+.se_k3_sq:
     lea rax, [board]
-    movzx esi, byte [rax + r14]
+    movzx esi, byte [rax + rbx]
     test esi, esi
-    jz .se_rf_sq_next
+    jz .se_k3_sq_next
     mov eax, esi
     and eax, 7
     cmp eax, 6
-    je .se_rf_sq_next
-    mov edi, r14d
-    mov edx, ebx
-    mov r8d, [rsp + SF_S_KB]
-    call sf_ft_ptr
-    mov rsi, rax
-    mov rdi, [rsp + SF_S_DST]
-    call sf_add_row
-.se_rf_sq_next:
-    inc r14d
-    cmp r14d, 64
-    jb .se_rf_sq_loop
+    je .se_k3_sq_next
+    ; feature offset = (ksq_or*641 + tab_off + (sq^mask)) * 512
+    mov eax, ebx
+    test r15d, r15d
+    jz .se_k3_sq_m0
+    xor eax, 63
+.se_k3_sq_m0:
+    add eax, r14d
+    mov edx, esi
+    and edx, 15
+    lea rsi, [sf_kpp_tab]
+    add rsi, r15
+    movzx edx, word [rsi + rdx*2]
+    add eax, edx
+    shl rax, 9
+    add rax, [sf_ft_w]            ; rax = FT riadok vah
+    ; dst riadok = r13 + r12 (offset v rcx po bytech)
+    mov rsi, r12
+    add rsi, r13
+    xor ecx, ecx
+.se_k3_add:
+    movdqu xmm0, [rax + rcx]
+    paddw xmm0, [rsi + rcx]
+    movdqu [rsi + rcx], xmm0
+    movdqu xmm0, [rax + rcx + 16]
+    paddw xmm0, [rsi + rcx + 16]
+    movdqu [rsi + rcx + 16], xmm0
+    add ecx, 32
+    cmp ecx, 512
+    jb .se_k3_add
+.se_k3_sq_next:
     inc ebx
-    jmp .se_rf_persp
+    cmp ebx, 64
+    jb .se_k3_sq
+    jmp .se_mark_p
+
+.se_refresh:
+    lea rdx, [board]
+    xor ecx, ecx
+.se_kscan_rf:
+    movzx eax, byte [rdx + rcx]
+    cmp eax, 6
+    jne .se_k_rf_b
+    mov [rsp + SF_S_WK], ecx
+    jmp .se_k_rf_next
+.se_k_rf_b:
+    cmp eax, 14
+    jne .se_k_rf_next
+    mov [rsp + SF_S_BK], ecx
+.se_k_rf_next:
+    inc ecx
+    cmp ecx, 64
+    jb .se_kscan_rf
+    mov rbx, [rsp + SF_S_P]
+    lea rax, [sf_wk_arr]
+    mov edx, [rsp + SF_S_WK]
+    mov [rax + rbx], dl
+    lea rax, [sf_bk_arr]
+    mov edx, [rsp + SF_S_BK]
+    mov [rax + rbx], dl
+    ; full refresh slotu p: najprv obe bias riadky, potom jedna slucka po figurkach
+    ; pre obe perspektivy naraz (bez volani funkcii na figurku)
+    mov rax, [rsp + SF_S_P]
+    shl rax, 10
+    lea r13, [sf_acc_stack]
+    add r13, rax
+    mov rsi, [sf_ft_b]
+    xor ecx, ecx
+.se_rf_bias2:
+    movdqu xmm0, [rsi + rcx]
+    movdqu xmm1, [rsi + rcx + 16]
+    movdqu [r13 + rcx], xmm0
+    movdqu [r13 + rcx + 16], xmm1
+    movdqu [r13 + 512 + rcx], xmm0
+    movdqu [r13 + 512 + rcx + 16], xmm1
+    add ecx, 32
+    cmp ecx, 512
+    jb .se_rf_bias2
+
+    xor r12d, r12d                ; sq = 0..63
+.se_rf_sq2:
+    lea rax, [board]
+    movzx esi, byte [rax + r12]
+    test esi, esi
+    jz .se_rf_sq2_next
+    mov eax, esi
+    and eax, 7
+    cmp eax, 6
+    je .se_rf_sq2_next
+
+    ; persp W riadok -> r9
+    mov r8d, [rsp + SF_S_WK]
+    imul r8d, r8d, 641
+    add r8d, r12d
+    mov ecx, esi
+    and ecx, 15
+    lea rdx, [sf_kpp_tab]
+    movzx ecx, word [rdx + rcx*2]
+    add r8d, ecx
+    shl r8, 9
+    mov r9, [sf_ft_w]
+    add r9, r8
+
+    ; persp B riadok -> r10 (mask=63, tab offset +32B)
+    mov edi, [rsp + SF_S_BK]
+    xor edi, 63
+    imul edi, edi, 641
+    mov r8d, r12d
+    xor r8d, 63
+    add r8d, edi
+    mov ecx, esi
+    and ecx, 15
+    lea rdx, [sf_kpp_tab + 32]
+    movzx ecx, word [rdx + rcx*2]
+    add r8d, ecx
+    shl r8, 9
+    mov r10, [sf_ft_w]
+    add r10, r8
+
+    ; obe dst riadky v r13 a r13+512: pripocitaj r9 a r10 v jednom prechode
+    xor ecx, ecx
+.se_rf_add2:
+    movdqu xmm0, [r9 + rcx]
+    movdqu xmm1, [r9 + rcx + 16]
+    paddw xmm0, [r13 + rcx]
+    paddw xmm1, [r13 + rcx + 16]
+    movdqu [r13 + rcx], xmm0
+    movdqu [r13 + rcx + 16], xmm1
+    movdqu xmm2, [r10 + rcx]
+    movdqu xmm3, [r10 + rcx + 16]
+    paddw xmm2, [r13 + 512 + rcx]
+    paddw xmm3, [r13 + 512 + rcx + 16]
+    movdqu [r13 + 512 + rcx], xmm2
+    movdqu [r13 + 512 + rcx + 16], xmm3
+    add ecx, 32
+    cmp ecx, 512
+    jb .se_rf_add2
+.se_rf_sq2_next:
+    inc r12d
+    cmp r12d, 64
+    jb .se_rf_sq2
+    jmp .se_mark_p
 
 .se_mark_p:
     mov rbx, [rsp + SF_S_P]
+    lea rax, [sf_wk_arr]
+    mov edx, [rsp + SF_S_WK]
+    mov [rax + rbx], dl
+    lea rax, [sf_bk_arr]
+    mov edx, [rsp + SF_S_BK]
+    mov [rax + rbx], dl
     lea rax, [sf_pstate]
     mov byte [rax + rbx], 1
     mov rax, [nnue3_epoch]
@@ -2741,10 +2901,10 @@ sf_nnue_eval:
     ; pozicna memoizacia vysledku (kluc = position_hash + side byte) -> bit-exakt
     mov r11, [position_hash]
     mov rax, r11
-    mov rcx, r11
-    shr rcx, 32
-    xor rax, rcx
-    and eax, 0x3fff
+    mov rcx, 0x9E3779B97F4A7C15
+    imul rax, rcx
+    shr rax, 46
+    and eax, 0x3ffff
     shl rax, 4
     lea r10, [sf_eval_cache]
     add r10, rax
@@ -2801,16 +2961,14 @@ sf_nnue_eval:
     lea r14, [rsp + SF_R1]
     xor ebx, ebx
 %macro SF_FC1_ACC 2
-    movdqu xmm3, [rdi + rcx + %1]
-    movdqu xmm5, [rdi + rcx + %1 + 16]
-    movdqa xmm6, xmm0
-    pmaddubsw xmm6, xmm3
-    movdqa xmm3, xmm4
-    pmaddubsw xmm3, xmm5
-    pmaddwd xmm6, xmm7
+    movdqa xmm3, xmm0
+    movdqa xmm5, xmm4
+    pmaddubsw xmm3, [rdi + rcx + %1]
+    pmaddubsw xmm5, [rdi + rcx + %1 + 16]
     pmaddwd xmm3, xmm7
-    paddd xmm6, xmm3
-    paddd %2, xmm6
+    pmaddwd xmm5, xmm7
+    paddd xmm3, xmm5
+    paddd %2, xmm3
 %endmacro
 %macro SF_FC_STORE 2
     movdqa xmm0, %2
@@ -2833,7 +2991,7 @@ sf_nnue_eval:
     mov byte [r14 + rbx + %1], al
 %endmacro
 .sf_fc1_grp:
-    mov rdx, [sf_w1]
+    mov rdx, [sf_w1_al_ptr]
     mov eax, ebx
     shl eax, 9
     lea rdi, [rdx + rax]
@@ -2869,23 +3027,21 @@ sf_nnue_eval:
     movdqu xmm4, [rsi + 16]
     lea r14, [rsp + SF_R2]
 %macro SF_FC2_ACC 2
-    movdqu xmm3, [rdi + %1]
-    movdqu xmm5, [rdi + %1 + 16]
-    movdqa xmm6, xmm0
-    pmaddubsw xmm6, xmm3
-    movdqa xmm3, xmm4
-    pmaddubsw xmm3, xmm5
-    pmaddwd xmm6, xmm7
+    movdqa xmm3, xmm0
+    movdqa xmm5, xmm4
+    pmaddubsw xmm3, [rdi + %1]
+    pmaddubsw xmm5, [rdi + %1 + 16]
     pmaddwd xmm3, xmm7
-    paddd xmm6, xmm3
-    movdqa %2, xmm6
+    pmaddwd xmm5, xmm7
+    paddd xmm3, xmm5
+    movdqa %2, xmm3
 %endmacro
     xor ebx, ebx
 .sf_fc2_grp:
     lea rsi, [rsp + SF_R1]
     movdqu xmm0, [rsi]
     movdqu xmm4, [rsi + 16]
-    mov rdx, [sf_w2]
+    mov rdx, [sf_w2_al_ptr]
     mov eax, ebx
     shl eax, 5
     lea rdi, [rdx + rax]
