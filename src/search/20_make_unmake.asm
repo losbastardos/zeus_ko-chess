@@ -76,6 +76,8 @@ make_move:
     jae .acc3_stale_done
     lea rdx, [nnue3_pstate]
     mov byte [rdx + rcx], 0
+    lea rdx, [sf_pstate]
+    mov byte [rdx + rcx], 0
 .acc3_stale_done:
 
     ; E10/F2: hash delta — XOR out stare stavove kluce (side/castle/EP sa

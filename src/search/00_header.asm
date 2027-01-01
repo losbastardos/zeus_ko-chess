@@ -224,7 +224,7 @@ extern see
 extern compute_hash
 extern hash_delta_pieces, hash_delta_state
 extern nnue2_move_delta, nnue2_move_delta_inv, nnue_acc_hash
-extern nnue3_pstate
+extern nnue3_pstate, sf_pstate
 extern bb_occ, bb_pieces
 extern tt_probe, tt_store, position_hash, tt_generation, tt_base, tt_mask
 extern check_repetition
