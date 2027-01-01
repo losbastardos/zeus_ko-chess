@@ -315,7 +315,7 @@ extern undo_sp, undo_stack
 extern key_nnue_file
 extern default_nnue_file
 extern uci_stop_flag, uci_ponder, uci_own_book, uci_hash_size, uci_move_overhead, uci_syzygy_probe_depth, uci_threads
-extern smp_init, smp_clear_stop, smp_spawn_helpers, smp_stop_and_reap, smp_signal_stop
+extern smp_init, smp_clear_stop, smp_spawn_helpers, smp_stop_and_reap, smp_signal_stop, smp_pool_shutdown
 extern smp_shared
 extern search_limits, nodes_searched, search_last_score
 extern asp_alpha, asp_beta, asp_delta, asp_use, asp_retry

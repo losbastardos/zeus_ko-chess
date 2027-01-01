@@ -766,7 +766,8 @@ uci_setoption:
     mov eax, 1024
 .hash_max_ok:
     mov [uci_hash_size], eax
-    mov edi, eax
+    call smp_pool_shutdown      ; pred remapom TT ukoncit trvaly pool (stale tt_base v helperoch)
+    mov edi, [uci_hash_size]
     call tt_init
     jmp .done
 
@@ -963,6 +964,9 @@ uci_setoption:
     jmp .done
 
 .opt_evalmode:
+    push r15
+    call smp_pool_shutdown      ; pred pripadnym reloadom NNUE netu ukoncit pool (stale sf_* pointery)
+    pop r15
     mov rdi, r15
     mov rsi, rbx
     call uci_parse_int
@@ -1047,6 +1051,7 @@ uci_setoption:
     cmp eax, [uci_threads]
     je .done
     mov [uci_threads], eax
+    call smp_pool_shutdown      ; pred tt_init (remap TT) zastavit a odreapovat stary pool
     ; prechod 1 <-> >1 meni MAP_PRIVATE (THP) na MAP_SHARED pre helperov
     mov edi, [uci_hash_size]
     call tt_init

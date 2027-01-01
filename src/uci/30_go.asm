@@ -231,6 +231,9 @@ uci_go:
     cmp eax, [uci_threads]
     je .th_same
     mov [uci_threads], eax
+    push rcx
+    call smp_pool_shutdown      ; pred tt_init ukoncit stary pool
+    pop rcx
     mov edi, [uci_hash_size]
     call tt_init
     jmp .th_done
@@ -457,8 +460,8 @@ uci_go:
     jmp .id_loop
 
 .id_done:
-    call smp_stop_and_reap    ; bezpecne aj bez helperov (child_count=0 -> hned return)
-    ; SMP: helpery su dovršene, [smp_shared+8] je finalny agregat.
+    call smp_stop_and_reap    ; neblokujuce: len nastavi shared stop=1, pool helperi zaspia
+    ; SMP: [smp_shared+8] je behom posledneho jobu nascitany agregat (pokracuje sa v nom az do konca jobu).
     ; Doplnime finalny info riadok s celym poctom uzlov (benchmark harness
     ; berie posledny info riadok pred bestmove). Pri 1 vlakne / bez helperov
     ; sa nevypise nic — vystup zostava identicky so single-thread searchom.
@@ -647,6 +650,7 @@ uci_go:
     ; ak prislo 'quit' pocas searchu, proces konci hned po bestmove
     cmp byte [uci_quit_flag], 0
     je .no_quit_exit
+    call smp_pool_shutdown
     mov rax, SYS_EXIT
     xor edi, edi
     syscall

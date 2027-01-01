@@ -1343,6 +1343,7 @@ uci_loop:
     jmp .loop
 
 .done:
+    call smp_pool_shutdown      ; ukoncit a pockat na pool helperov pred exitom
     call pgn_quit             ; uzavrie partiu a zavrie games.pgn
     pop r12
     pop rbx
