@@ -162,11 +162,8 @@ tt_probe:
     ; INVARIANT: citame hash az po payload (move/score/flag) kvoli lock-free
     ; store protokolu v tt_store (payload -> mfence -> hash). Otocenie poradia
     ; citania rozbije synchronizaciu a nesmie sa urobit.
-    push rbx
-
-    mov ebx, edx                    ; uloz alpha
-
-    xor edx, edx
+    ; Alpha zostava v edx (nikam sa do .check_upper nezapisuje edx); na vsetkych
+    ; vystupoch sa edx nastavi na status (0/1/2), takze netreba push/pop rbx.
     xor r8d, r8d
 
     mov r11, [tt_base]
@@ -212,7 +209,7 @@ tt_probe:
     jmp .usable
 
 .check_upper:
-    cmp eax, ebx                   ; score <= alpha ?
+    cmp eax, edx                   ; score <= alpha ?
     jg .move_only
     jmp .usable
 
@@ -226,9 +223,7 @@ tt_probe:
 
 .miss:
     xor edx, edx
-
 .done:
-    pop rbx
     ret
 
 ; ============================================================

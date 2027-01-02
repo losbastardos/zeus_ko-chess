@@ -460,18 +460,32 @@ bb_attacks_rook:
 ; Vstup: eax = sq, rdx = occupancy -> rax = attack bitboard
 ; ============================================================
 bb_attacks_queen:
-    push rbx
-    mov rbx, rdx                 ; occ
-    mov r11d, eax                ; sq
+    ; inline magic bishop+rook (bez call/ret a bez ukladania rbx);
+    ; mnozina clobrovanych registru je rovnaka ako predtym okrem rbx
+    mov r9d, eax
+    shl r9, 5                    ; sq * MAGIC_REC_SIZE (spolocne pre obe tabulky)
+    mov r10, rdx                 ; povodne occ pre rook cast
     lea r8, [magics_bishop]
-    call bb_attacks_common
-    mov r10, rax
-    mov rdx, rbx
-    mov eax, r11d
+    and rdx, [r8 + r9]
+    imul rdx, [r8 + r9 + 8]
+    mov rcx, [r8 + r9 + 16]
+    shr rdx, cl
+    mov rax, [r8 + r9 + 24]
+    add rax, rdx
+    lea rcx, [magic_attacks]
+    mov r11, [rcx + rax*8]       ; bishop utoky
+
+    mov rdx, r10
     lea r8, [magics_rook]
-    call bb_attacks_common
-    or rax, r10
-    pop rbx
+    and rdx, [r8 + r9]
+    imul rdx, [r8 + r9 + 8]
+    mov rcx, [r8 + r9 + 16]
+    shr rdx, cl
+    mov rax, [r8 + r9 + 24]
+    add rax, rdx
+    lea rcx, [magic_attacks]
+    mov rax, [rcx + rax*8]       ; rook utoky
+    or rax, r11
     ret
 
 ; ============================================================
@@ -529,13 +543,14 @@ is_square_attacked_bb:
     lea rcx, [r11 + 4]
     or rdx, [rsi + rcx*8]
     mov r11, rdx
+    mov rsi, [bb_occ]            ; rsi (bb_pieces) uz netreba; occ pre obe casti
 
     test rdi, rdi
     jz .rook_part                ; nema zmysel dotaz bez cielovej figury
     mov r9d, r10d
     shl r9, 5
     lea r8, [magics_bishop]
-    mov rdx, [bb_occ]
+    mov rdx, rsi
     and rdx, [r8 + r9]
     imul rdx, [r8 + r9 + 8]
     mov rcx, [r8 + r9 + 16]
@@ -553,7 +568,7 @@ is_square_attacked_bb:
     mov r9d, r10d
     shl r9, 5
     lea r8, [magics_rook]
-    mov rdx, [bb_occ]
+    mov rdx, rsi
     and rdx, [r8 + r9]
     imul rdx, [r8 + r9 + 8]
     mov rcx, [r8 + r9 + 16]
