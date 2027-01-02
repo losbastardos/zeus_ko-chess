@@ -174,6 +174,7 @@ global book_moves, book_moves_len, pv_moves, pv_moves_len, pv_table, pv_len, roo
 
 global book_filename, config_filename, key_book, default_book, key_eco, default_eco, key_search_depth, default_search_depth
 global key_language, default_language, key_syzygy, default_syzygy, key_book_mode, default_book_mode, key_book_search_depth, default_book_search_depth, key_eval_mode, default_eval_mode, key_nnue_file, default_nnue_file, key_threads, default_threads
+global msg_evalmode_fallback
 global lang_file_en, lang_file_sk
 
 global lkey_menu_title, ldef_menu_title
@@ -280,13 +281,16 @@ key_eval_mode:
     db "eval_mode", 0
 
 default_eval_mode:
-    db "0", 0
+    db "3", 0
+
+msg_evalmode_fallback:
+    db "info string evalmode: nnue load failed, fallback classic", 10, 0
 
 key_nnue_file:
     db "nnue_file", 0
 
 default_nnue_file:
-    db "net2.nnue", 0
+    db "nn-82215d0fd0df.nnue", 0
 
 key_threads:
     db "threads", 0
@@ -551,7 +555,7 @@ smp_child_count: resd 1      ; pocet bezucich helper procesov
 global book_mode, book_search_depth, eval_mode
 book_mode:      resb 1       ; 0 = instant prvy knizny tah, 1 = vyber searchom
 book_search_depth: resb 1    ; hlbka ratingu kniznych tahov (default 4)
-eval_mode:      resb 1       ; 0 = classic eval, 1 = NNUE (linearny PST model)
+eval_mode:      resb 1       ; 0 = classic, 1 = linearny NNUE, 2 = NNUE v2/v3, 3 = SF12 HalfKP (default 3)
 global book_rating_flag
 book_rating_flag: resb 1       ; 1 = prebieha book rating (check_time nepoluje stdin)
 global lang_is_en

@@ -197,7 +197,7 @@ extern bench_str_bench_line, bench_str_time_ms, bench_str_nps_eq, bench_str_dept
 extern bench_str_pct, bench_str_pct_end
 extern book_rating_flag
 extern config_filename, key_book, default_book, key_eco, default_eco, key_search_depth, default_search_depth, key_debug, default_debug
-extern key_language, default_language, key_syzygy, default_syzygy, key_book_mode, default_book_mode, key_book_search_depth, default_book_search_depth, key_eval_mode, default_eval_mode, key_nnue_file, default_nnue_file, key_threads, default_threads
+extern key_language, default_language, key_syzygy, default_syzygy, key_book_mode, default_book_mode, key_book_search_depth, default_book_search_depth, key_eval_mode, default_eval_mode, key_nnue_file, default_nnue_file, key_threads, default_threads, msg_evalmode_fallback
 extern config_buf, cmdline_argc, cmdline_argv
 extern eco_load, eco_test_print
 extern lang_file_en, lang_file_sk
@@ -1275,7 +1275,7 @@ _start:
 .bsd_store:
     mov [book_search_depth], al
 
-    ; eval_mode (0 classic, 1 linear NNUE, 2 NNUE 1-skryta-vrstva)
+    ; eval_mode (0 classic, 1 linear NNUE, 2 NNUE v2/v3, 3 SF12 HalfKP — default 3)
     lea rdi, [key_eval_mode]
     lea rsi, [default_eval_mode]
     call config_get
@@ -1319,6 +1319,8 @@ _start:
     test eax, eax
     jz .eval_done
     mov byte [eval_mode], 0    ; fallback classic pri chybe siete
+    lea rdi, [msg_evalmode_fallback]
+    call write_cstr
 .eval_done:
     ; Pri eval_mode=2 po uspesnom loade siete zosynchronizuj akumulator
     ; na aktualnu inicializovanu poziciu, aby UCI diagnostika nezacinala

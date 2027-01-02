@@ -32,6 +32,7 @@ DEFAULT REL
 %define SYS_MMAP      9
 %define SYS_MUNMAP    11
 %define SYS_LSEEK     8
+%define SYS_READLINK  89
 %define PROT_READ     1
 %define MAP_PRIVATE   2
 
@@ -2228,6 +2229,7 @@ nnue2_move_delta_core:
 ; Vystup sf_nnue_eval: skore z pohladu bieleho v centipawnoch (kontrakt evaluate).
 ; ============================================================
 section .rodata
+sf_proc_self_exe: db "/proc/self/exe", 0
 align 16
 sf_pw_ones: times 16 dw 1
 sf_kpp_tab: dw 0, 1, 129, 257, 385, 513, 0, 0, 0, 65, 193, 321, 449, 577, 0, 0
@@ -2302,7 +2304,55 @@ sf_nnue_load:
     xor edx, edx
     syscall
     test rax, rax
+    jns .open_ok
+    ; fallback: pri relativnej ceste skus <adresar /proc/self/exe>/<cesta>
+    cmp byte [rbx], '/'
+    je .fail
+    sub rsp, 8192
+    mov rax, SYS_READLINK
+    lea rdi, [sf_proc_self_exe]
+    mov rsi, rsp
+    mov edx, 8191
+    syscall
+    test rax, rax
+    js .fb_fail_stk
+    cmp rax, 3600
+    ja .fb_fail_stk
+    lea rdi, [rsp + rax]
+.fb_slash:
+    dec rdi
+    cmp byte [rdi], '/'
+    je .fb_got_slash
+    cmp rdi, rsp
+    jne .fb_slash
+    jmp .fb_fail_stk
+.fb_got_slash:
+    lea rsi, [rdi + 1]
+    mov rdx, rbx
+    xor ecx, ecx
+.fb_copy:
+    mov al, [rdx + rcx]
+    mov [rsi + rcx], al
+    test al, al
+    jz .fb_open
+    inc rcx
+    cmp rcx, 4000
+    jb .fb_copy
+    jmp .fb_fail_stk
+.fb_open:
+    mov rax, SYS_OPEN
+    mov rdi, rsp
+    xor esi, esi
+    xor edx, edx
+    syscall
+    add rsp, 8192
+    test rax, rax
     js .fail
+    jmp .open_ok
+.fb_fail_stk:
+    add rsp, 8192
+    jmp .fail
+.open_ok:
     mov r12, rax                  ; fd
 
     mov rax, SYS_LSEEK

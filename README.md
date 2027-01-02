@@ -57,7 +57,7 @@ NNUE file, Syzygy path, graphics).
 ## UCI options
 
 `Hash`, `Threads` (Lazy SMP 1-8, persistent worker pool), `OwnBook`, `Ponder`, `MoveOverhead`,
-`EvalMode` (0=classic default, 1=linear NNUE, 2=HalfKP NNUE, 3=Stockfish 12 HalfKP net), `NnueFile` (path to
+`EvalMode` (0=classic, 1=linear NNUE, 2=HalfKP NNUE, 3=Stockfish 12 HalfKP net — default 3, s fallbackom na 0 pri chýbajúcej sieti), `NnueFile` (path to
 the NNUE net), `SyzygyPath`, `SyzygyProbeDepth`.
 
 ### Using `EvalMode=3` with a Stockfish 12 net
@@ -75,8 +75,12 @@ setoption name EvalMode value 3
 ```
 
 Or in `chess.ini`: `eval_mode=3` and `nnue_file=/absolute/path/nn-82215d0fd0df.nnue`.
-Default `EvalMode` stays `0` (classic). `Threads=2` gives an additional measured
-SPRT gain over `Threads=1` with EvalMode=3.
+Default `EvalMode` is `3`. If no path is configured, Zeus tries `nn-82215d0fd0df.nnue`
+in the working directory and next to the executable (`/proc/self/exe` directory). If the
+net cannot be loaded, Zeus prints `info string evalmode: nnue load failed, fallback classic`
+and runs with `EvalMode=0` (classic) — set `EvalMode 0` or `eval_mode=0` explicitly when you
+want classic eval intentionally. `Threads=2` gives an additional measured SPRT gain over
+`Threads=1` with EvalMode=3.
 
 Example match with cutechess-cli:
 
