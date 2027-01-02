@@ -222,7 +222,7 @@ extern filter_legal_moves
 extern promo_pieces, moved_piece, captured_piece
 extern see
 extern compute_hash
-extern hash_delta_pieces, hash_delta_state
+extern hash_delta_pieces, hash_delta_state, hash_delta_state_diff
 extern nnue2_move_delta, nnue2_move_delta_inv, nnue_acc_hash
 extern nnue3_pstate, sf_pstate
 extern bb_occ, bb_pieces

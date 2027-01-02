@@ -80,19 +80,17 @@ make_move:
     mov byte [rdx + rcx], 0
 .acc3_stale_done:
 
-    ; E10/F2: hash delta — XOR out stare stavove kluce (side/castle/EP sa
-    ; zmeni az v update_position_state)
-    call hash_delta_state
+    ; E10/F2: figurkova delta + jedna spojena stavova delta (stara trojica
+    ; v undo [r12+5..7] vs nova v [side..enpassant]); compute_hash netreba.
     mov rax, r15
     call hash_delta_pieces
 
     mov rax, r15
     call update_position_state_search
 
-    ; E10/F2: hash delta — XOR in nove stavove kluce; plny compute_hash
-    ; netreba. acc_hash synchronizujeme LEN ak sa NNUE delta aplikovala
-    ; (inak acc zostava nepplatny a eval spravi refresh).
-    call hash_delta_state
+    lea rdi, [r12 + 5]
+    lea rsi, [side]
+    call hash_delta_state_diff
     cmp byte [nnue_delta_applied], 0
     je .acc_sync_done            ; delta sa NEaplikovala -> acc nepplatny
     mov rax, [position_hash]
@@ -192,17 +190,17 @@ unmake_move:
     pop r9
     pop r8
 
+    ; E10/F2: spojena stavova delta (obnovena trojica v [r12+5..7] vs
+    ; post-move v [side..enpassant]) pred prepisom stavu; r8-r11 zachovane,
+    ; rax (fullmove) chranime. Preskocenie dvoch hash_delta_state volani.
+    push rax
+    lea rdi, [r12 + 5]
+    lea rsi, [side]
+    call hash_delta_state_diff
+    pop rax
+
     movzx r14, byte [r12 + 4]   ; captured_piece (znova)
     movzx r12d, byte [r12 + 1]  ; to (prepise base)
-
-    ; E10/F2: hash delta — XOR out post-move stavove kluce
-    ; POZOR: hash_delta_state clobruje rax (ep vetva necha v eax 255 alebo
-    ; ep stlpec) — ax drzi ulozeny fullmove pre restore nizsie, chranit!
-    push r8
-    push rax
-    call hash_delta_state
-    pop rax
-    pop r8
 
     ; uloz stav spat do pamate
     mov [side], r9b
@@ -282,11 +280,8 @@ unmake_move:
     lea rdi, [undo_stack]
     add rdi, [undo_sp]          ; undo_sp uz ukazuje na platny zaznam
     call pos_sync_move_delta_undo
-    ; E10/F2: hash delta — XOR in obnovene (stare) stavove kluce; plny
-    ; compute_hash netreba. acc_hash synchronizujeme len ak sa inverzna
-    ; NNUE delta aplikovala (inak acc zostava nepplatny -> refresh v eval).
-    push rax
-    call hash_delta_state
+    ; E10/F2: stavove kluce uz obnovene spojenou deltou vyssie; acc_hash
+    ; synchronizujeme len ak sa inverzna NNUE delta aplikovala.
     cmp byte [nnue_delta_applied], 0
     je .acc_sync_done            ; delta sa NEaplikovala -> acc nepplatny
     mov rax, [position_hash]
@@ -295,7 +290,6 @@ unmake_move:
     ; E11: lazy per-ply acc — ziadny hash sync (validita cez epoch/pstate)
 
 
-    pop rax                     ; sparovanie s push rax pred state delta
     pop rax                     ; entry: povodna hodnota pre volajuceho
 
     pop r15

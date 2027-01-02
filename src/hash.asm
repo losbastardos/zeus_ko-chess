@@ -1146,7 +1146,7 @@ compute_hash:
 ; Pozor: v unmake su r8-r11 live -> clobbruje len rax/rcx/rdx/rsi/rdi.
 ; ============================================================
 
-global hash_delta_pieces, hash_delta_state
+global hash_delta_pieces, hash_delta_state, hash_delta_state_diff
 extern moved_piece, captured_piece, promo_pieces
 
 ; ------------------------------------------------------------
@@ -1335,6 +1335,58 @@ hash_delta_state:
     and eax, 7
     xor rdx, [rdi + (16*64 + 1 + 4 + rax)*8]
 .ep_done:
+    xor [position_hash], rdx
+    ret
+
+; ------------------------------------------------------------
+; hash_delta_state_diff - spojena delta stavovych klucov (stara vs nova trojica)
+; Vstup: rdi = ptr stara trojica (side, castle, enpassant), rsi = ptr nova trojica.
+; XORuje kluce len pre zmenene komponenty (rovnake kluce sa vynuluju):
+;   side: rozdiel hodnoty (0/1), castle: bitmaska old^new, EP: rozdielne polia.
+; Clobbers: rax, rcx, rdx, rdi, rsi (r9/r8/r10-r15 a rbx zachovane).
+; ------------------------------------------------------------
+hash_delta_state_diff:
+    xor edx, edx
+    mov al, [rdi]
+    xor al, [rsi]
+    jz .d_no_side
+    xor rdx, [zobrist_keys + (16*64)*8]
+.d_no_side:
+    mov al, [rdi + 1]
+    xor al, [rsi + 1]
+    test al, 1
+    jz .d_no_c0
+    xor rdx, [zobrist_keys + (16*64 + 1)*8]
+.d_no_c0:
+    test al, 2
+    jz .d_no_c1
+    xor rdx, [zobrist_keys + (16*64 + 2)*8]
+.d_no_c1:
+    test al, 4
+    jz .d_no_c2
+    xor rdx, [zobrist_keys + (16*64 + 3)*8]
+.d_no_c2:
+    test al, 8
+    jz .d_no_c3
+    xor rdx, [zobrist_keys + (16*64 + 4)*8]
+.d_no_c3:
+    mov al, [rdi + 2]
+    cmp al, [rsi + 2]
+    je .d_ep_done
+    cmp al, 255
+    je .d_ep_new
+    movzx eax, al
+    and eax, 7
+    lea rcx, [zobrist_keys]
+    xor rdx, [rcx + (16*64 + 5)*8 + rax*8]
+.d_ep_new:
+    movzx eax, byte [rsi + 2]
+    cmp eax, 255
+    je .d_ep_done
+    and eax, 7
+    lea rcx, [zobrist_keys]
+    xor rdx, [rcx + (16*64 + 5)*8 + rax*8]
+.d_ep_done:
     xor [position_hash], rdx
     ret
 
