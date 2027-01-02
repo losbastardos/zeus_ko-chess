@@ -80,6 +80,7 @@ extern parse_fen_string, search_best_move
 extern print_number, print_newline, write_cstr, uci_now_ms
 extern search_limits, uci_stop_flag
 extern uci_syzygy_probe_depth
+extern asp_use
 
 ; ------------------------------------------------------------
 ; util: token parser nad move_buf
@@ -959,6 +960,7 @@ suite_prepare_limits:
     mov qword [search_limits + 56], rax
     mov qword [search_limits + 64], rax
     mov byte [uci_stop_flag], 0
+    mov dword [asp_use], 0        ; suite bezi s plnym oknom, ziaden zvysok z UCI go
 
     mov rax, [suite_movetime]
     test rax, rax
@@ -1159,17 +1161,43 @@ suite_process_line:
     mov r14, rax
 
     ; suite ma emulovat UCI go depth: iterative deepening 1..N
-    ; (jednorazove volanie iba na finalnej hlbke meni ordering/historie)
+    ; pri timed rezime (mode=1) slucku ukonci soft casova brana alebo stop flag
+    ; a bestmove z prerusenej iteracie nepreberieme (ostane z poslednej kompletnej).
     movzx r12d, byte [suite_depth]
     mov ebx, 1
+    xor r15d, r15d
 .suite_id_loop:
     cmp ebx, r12d
     jg .suite_id_done
+    cmp byte [uci_stop_flag], 0
+    jne .suite_id_done
+    cmp byte [search_limits + 0], 0
+    je .suite_call_it
+    mov rax, [search_limits + 56]
+    test rax, rax
+    jz .suite_call_it
+    sub rsp, 16
+    mov [rsp], rax
+    call uci_now_ms
+    mov rcx, [rsp]
+    add rsp, 16
+    sub rax, [search_limits + 48]   ; elapsed ms
+    cmp rax, rcx                    ; elapsed >= soft_limit ?
+    jge .suite_id_done
+.suite_call_it:
     mov edi, ebx
     call search_best_move
+    cmp byte [uci_stop_flag], 0
+    jne .suite_iter_aborted
     mov r15, rax
     inc ebx
     jmp .suite_id_loop
+.suite_iter_aborted:
+    ; prerusena iteracia: ak jeste nemame ziadny dokonceny bestmove (d=1),
+    ; pouzi fallback navrat z search_best_move, inak ponechaj predchadzajuci r15
+    test r15, r15
+    jnz .suite_id_done
+    mov r15, rax
 .suite_id_done:
 
     call uci_now_ms
