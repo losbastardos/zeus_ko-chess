@@ -266,7 +266,8 @@ extern msg_new_game, msg_new_game_len
 extern msg_view_white, msg_view_white_len
 extern write_cstr
 extern uci_id_name, uci_id_author, uci_ok
-extern uci_opt_hash, uci_opt_ownbook, uci_opt_ponder, uci_opt_syzygy, uci_opt_syzygy_depth, uci_opt_overhead, uci_opt_evalmode, uci_opt_threads
+extern uci_opt_placeholder_block
+extern uci_opt_hash, uci_opt_clearhash, uci_opt_ownbook, uci_opt_ponder, uci_opt_syzygy, uci_opt_syzygy_depth, uci_opt_overhead, uci_opt_evalmode, uci_opt_nnuefile, uci_opt_threads
 extern msg_view_black, msg_view_black_len
 extern move_buf, move_buf_len, move_count, side, board_flip, perft_depth, halfmove, engine_side, uci_requested
 extern gfx_active_backend
@@ -1275,7 +1276,7 @@ _start:
 .bsd_store:
     mov [book_search_depth], al
 
-    ; eval_mode (0 classic, 1 linear NNUE, 2 NNUE v2/v3, 3 SF12 HalfKP — default 3)
+    ; eval_mode (0 classic, 1 linear NNUE, 2 NNUE v2/v3, 3 NN HalfKP — default 3)
     lea rdi, [key_eval_mode]
     lea rsi, [default_eval_mode]
     call config_get
@@ -2071,6 +2072,10 @@ _start:
     call write_cstr
     lea rdi, [uci_opt_hash]
     call write_cstr
+    lea rdi, [uci_opt_clearhash]
+    call write_cstr
+    lea rdi, [uci_opt_placeholder_block]
+    call write_cstr
     lea rdi, [uci_opt_ownbook]
     call write_cstr
     lea rdi, [uci_opt_ponder]
@@ -2082,6 +2087,8 @@ _start:
     lea rdi, [uci_opt_overhead]
     call write_cstr
     lea rdi, [uci_opt_evalmode]
+    call write_cstr
+    lea rdi, [uci_opt_nnuefile]
     call write_cstr
     lea rdi, [uci_opt_threads]
     call write_cstr

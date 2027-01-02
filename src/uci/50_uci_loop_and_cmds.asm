@@ -847,6 +847,10 @@ uci_loop:
     call write_cstr
     lea rdi, [uci_opt_hash]
     call write_cstr
+    lea rdi, [uci_opt_clearhash]
+    call write_cstr
+    lea rdi, [uci_opt_placeholder_block]
+    call write_cstr
     lea rdi, [uci_opt_ownbook]
     call write_cstr
     lea rdi, [uci_opt_ponder]

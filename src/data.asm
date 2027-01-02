@@ -555,7 +555,7 @@ smp_child_count: resd 1      ; pocet bezucich helper procesov
 global book_mode, book_search_depth, eval_mode
 book_mode:      resb 1       ; 0 = instant prvy knizny tah, 1 = vyber searchom
 book_search_depth: resb 1    ; hlbka ratingu kniznych tahov (default 4)
-eval_mode:      resb 1       ; 0 = classic, 1 = linearny NNUE, 2 = NNUE v2/v3, 3 = SF12 HalfKP (default 3)
+eval_mode:      resb 1       ; 0 = classic, 1 = linearny NNUE, 2 = NNUE v2/v3, 3 = NN HalfKP (default 3)
 global book_rating_flag
 book_rating_flag: resb 1       ; 1 = prebieha book rating (check_time nepoluje stdin)
 global lang_is_en

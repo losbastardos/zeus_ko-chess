@@ -15,7 +15,7 @@ DEFAULT REL
 section .data
 
 global uci_id_name, uci_id_author, uci_ok, uci_ready, uci_bestmove, uci_unknown
-global uci_opt_hash, uci_opt_ownbook, uci_opt_ponder, uci_opt_syzygy, uci_opt_syzygy_depth, uci_opt_overhead, uci_opt_evalmode, uci_opt_threads
+global uci_opt_hash, uci_opt_clearhash, uci_opt_ownbook, uci_opt_ponder, uci_opt_syzygy, uci_opt_syzygy_depth, uci_opt_overhead, uci_opt_evalmode, uci_opt_nnuefile, uci_opt_threads, uci_opt_placeholder_block
 
 %defstr BUILD_DATE_STR BUILD_DATE
 
@@ -32,6 +32,30 @@ uci_ok:
 uci_ok_len equ $ - uci_ok - 1
 
 uci_opt_hash:    db "option name Hash type spin default 64 min 16 max 1024", 10, 0
+uci_opt_clearhash: db "option name Clear Hash type button", 10, 0
+
+; --- Doplnkovy PLACEHOLDER blok UCI options (hlasia sa v handshaku, zatiaľ BEZ implementacie; parser ich bezpecne ignoruje)
+uci_opt_placeholder_block:
+; Contempt: preferencia vysledku oproti remize (0 = neutralny pristup)
+    db "option name Contempt type spin default 0 min -200 max 200", 10
+; UseTablebases: zapnutie/vypnutie dotazov na koncove tabulky
+    db "option name UseTablebases type check default false", 10
+; SyzygyUse50MoveRule: respektovanie 50-tahoveho pravidla pri dotazoch na tabulky
+    db "option name SyzygyUse50MoveRule type check default true", 10
+; MultiPV: pocet najlepsich variant hlasenych naraz (my mame len jednu hlavnu liniu)
+    db "option name MultiPV type spin default 1 min 1 max 10", 10
+; BookPath: cesta k otváraninovej knihe nastavena cez UCI
+    db "option name BookPath type string default <empty>", 10
+; BookVariety: miera nahodnosti pri vybere tahu z knihy (0 = najlepsi, 100 = rozmanity)
+    db "option name BookVariety type spin default 50 min 0 max 100", 10
+; PositionLearning: trvale ucenie hodnot pozicii z odohranych hier
+    db "option name PositionLearning type check default false", 10
+; LearningFile: subor na disku pre ulozenie naučených hodnot pozicii
+    db "option name LearningFile type string default <empty>", 10
+; UCI_Elo: cielove Elo pre rezim obmedzenia sily (len placeholder, bez efektu)
+    db "option name UCI_Elo type spin default 3450 min 1000 max 3450", 10
+; UCI_LimitStrength: prepinac obmedzenia sily — POZOR placeholder, sily NEOBMEDZUJE
+    db "option name UCI_LimitStrength type check default false", 10, 0
 uci_opt_ownbook: db "option name OwnBook type check default true", 10, 0
 uci_opt_ponder:  db "option name Ponder type check default false", 10, 0
 uci_opt_syzygy:  db "option name SyzygyPath type string default <empty>", 10, 0
@@ -290,7 +314,7 @@ extern pgn_san_begin, pgn_write_move, pgn_new_game, pgn_quit
 extern generate_all_moves, find_move, apply_move, update_position_state, compute_hash
 extern perft
 extern search_best_move, book_lookup, print_move, square_to_str, print_number
-extern tt_init
+extern tt_init, tt_clear, tt_base, tt_mask
 extern parse_fen_string, parse_int, config_get
 extern board, side, move_buf, move_buf_len, move_list, move_count, search_depth
 extern castle, enpassant, halfmove, fullmove

@@ -696,6 +696,38 @@ uci_emit_info:
     mov rax, r13
     call print_number
 
+    ; UCI hashfull (promile zaplnenia TT, GUI z toho robi %) — vzorka 1024 polick
+    ; cez TT, bez countera v tt_store; pocita sa raz pri vypise info po hlbke.
+    lea rdi, [uci_info_hashfull]
+    call write_cstr
+    xor r8d, r8d                  ; suma 1000 za obsadene policko
+    mov r10, [tt_base]
+    test r10, r10
+    jz .hf_done
+    mov r9, [tt_mask]
+    shr r9, 10                    ; krok medzi vzorkami (>= 1 pre povolene velkosti Hash)
+    test r9, r9
+    jnz .hf_stride_ok
+    mov r9, 1
+.hf_stride_ok:
+    xor ecx, ecx
+.hf_loop:
+    cmp ecx, 1024
+    jae .hf_done
+    mov eax, ecx
+    imul rax, r9                  ; index policka = i * stride (max <= tt_mask)
+    shl rax, 4                    ; 16 bajtov na zaznam TT
+    cmp qword [r10 + rax], 0      ; kluc = 0 znamena prazdne policko (tt_clear)
+    je .hf_next
+    add r8, 1000
+.hf_next:
+    inc ecx
+    jmp .hf_loop
+.hf_done:
+    mov rax, r8
+    shr rax, 10                   ; (suma) / 1024 -> 0..1000 permille
+    call print_number
+
     test rbx, rbx
     jz .nl
 

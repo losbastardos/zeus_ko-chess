@@ -641,6 +641,25 @@ uci_setoption:
     mov r13, rax          ; start id
     mov r14, rbx          ; dlzka id
     mov r12, rcx
+    ; viacslovne Clear Hash cez existujuce tokenizery (ziadne rucne ctenie bufferu)
+    mov rdi, r13
+    mov rsi, r14
+    lea rdx, [rel .str_clearword]
+    call uci_str_eq
+    test rax, rax
+    jz .no_clear_hash_name
+    mov rdi, r12
+    call uci_token
+    cmp rbx, 4
+    jne .no_clear_hash_name
+    mov rdi, rax
+    mov esi, 4
+    lea rdx, [rel .str_hash]
+    call uci_str_eq
+    test rax, rax
+    jz .no_clear_hash_name
+    jmp .opt_clear_hash
+.no_clear_hash_name:
 
     ; ocakavame 'value' (povinne podla UCI); ak chyba, tolerancne
     ; pouzijeme nasledujuci token rovno ako hodnotu (napr. GUI, ktore
@@ -769,6 +788,10 @@ uci_setoption:
     call smp_pool_shutdown      ; pred remapom TT ukoncit trvaly pool (stale tt_base v helperoch)
     mov edi, [uci_hash_size]
     call tt_init
+    jmp .done
+
+.opt_clear_hash:
+    call tt_clear
     jmp .done
 
 .opt_ownbook:
@@ -1066,6 +1089,7 @@ uci_setoption:
     ret
 
 .str_hash:     db "Hash", 0
+.str_clearword: db "Clear", 0
 .str_value:    db "value", 0
 .str_ownbook:  db "OwnBook", 0
 .str_ponder:   db "Ponder", 0
@@ -1097,6 +1121,7 @@ uci_info_nodes: db " nodes ", 0
 uci_info_tot_open:  db " (", 0
 uci_info_tot_close: db " total)", 0
 uci_info_time:  db " time ", 0
+uci_info_hashfull: db " hashfull ", 0
 uci_info_pv:    db " pv ", 0
 uci_minus:      db "-", 0
 pv_promo_chars: db "qrbn"
